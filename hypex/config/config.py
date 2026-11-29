@@ -189,6 +189,8 @@ class MatchingConfig:
     FAISS_FIT_MODE: ClassVar[Literal["sample", "cluster", "full", "shuffle"]] = (
         "shuffle"
     )
+    FAISS_SHUFFLE_ENGINE: ClassVar[Literal["python", "scala"]] = "python"
+    FAISS_JVM_THREADS: ClassVar[int] = 1
     CACHING_INDEX_MAX_SIZE: ClassVar[int] = 5
     FAISS_N_PROBES: int = 8
     BUCKET_SIZE: int = 250_000

@@ -37,6 +37,7 @@ from ..utils.errors import AbstractMethodError
 from ..utils.index_utils import CachingIndex, FaissIndexStorage
 from ..utils.logger import logger
 from ..utils.registry import backend_factory
+from ._spark_matching import SparkShuffleMatching
 from .abstract import MLExtension
 
 
@@ -755,6 +756,7 @@ class SparkFaissExtension(FaissExtension):
         self._clustered_control: spark.DataFrame | None = None
         self._clustered_test: spark.DataFrame | None = None
         self._centroids: np.ndarray | None = None
+        self._jvm_shuffle: SparkShuffleMatching | None = None
         self._control_clusters_dict: dict[int, int] = {}
         self._test_clusters_dict: dict[int, int] = {}
 
@@ -853,13 +855,30 @@ class SparkFaissExtension(FaissExtension):
         if handler_name is None:
             raise ValueError(f"Incorrect faiss fit mode: '{mode}'")
 
-        session = vectorized_data.sparkSession
-        self.storage = FaissIndexStorage(session)
-        self._data_size = self._data_size or vectorized_data.count()
-        self._compute_cluster_params()
+        if self._jvm_shuffle is not None:
+            self.unpersist()
 
-        handler = getattr(self, handler_name)
-        handler(vectorized_data, model_name)
+        session = vectorized_data.sparkSession
+        if mode == "shuffle":
+            engine = MatchingConfig.FAISS_SHUFFLE_ENGINE
+            if engine == "scala":
+                self._jvm_shuffle = SparkShuffleMatching(
+                    session,
+                    MatchingConfig.FAISS_CHUNK_SIZE,
+                    MatchingConfig.FAISS_JVM_THREADS,
+                )
+            elif engine != "python":
+                raise ValueError(f"Incorrect FAISS shuffle engine: {engine!r}")
+
+        try:
+            self.storage = FaissIndexStorage(session)
+            self._data_size = vectorized_data.count()
+            self._compute_cluster_params()
+            getattr(self, handler_name)(vectorized_data, model_name)
+        except Exception:
+            if self._jvm_shuffle is not None:
+                self.unpersist()
+            raise
 
         self._fitted = True
         return self
@@ -1018,8 +1037,20 @@ class SparkFaissExtension(FaissExtension):
             model_name (str): Name of the clustering algorithm used for training.
         """
         self._prefit(vectorized_data=data, model_name=model_name)
-        session = data.sparkSession
-        bc_clusters = session.sparkContext.broadcast(self._centroids)
+        if self._jvm_shuffle is not None:
+            self._jvm_shuffle.set_centroids(self._centroids)
+            clustered = self._jvm_shuffle.route_donors(data)
+        else:
+            clustered = self._route_donors_python(data)
+        self._clustered_control = clustered.persist(MatchingConfig.FAISS_PERSIST_POLITIC)
+        clusters_info = self._clustered_control.groupBy("_cluster").count().collect()
+        self._control_clusters_dict = {
+            c["_cluster"]: max(math.ceil(c["count"] / MatchingConfig.BUCKET_SIZE), 1)
+            for c in clusters_info
+        }
+
+    def _route_donors_python(self, data: spark.DataFrame) -> spark.DataFrame:
+        bc_clusters = data.sparkSession.sparkContext.broadcast(self._centroids)
 
         def _set_clusters(
             it: Iterable[pd.DataFrame],
@@ -1050,14 +1081,7 @@ class SparkFaissExtension(FaissExtension):
             ]
         )
 
-        self._clustered_control = data.mapInPandas(
-            _set_clusters, schema=schema
-        ).persist(MatchingConfig.FAISS_PERSIST_POLITIC)
-        clusters_info = self._clustered_control.groupBy("_cluster").count().collect()
-        self._control_clusters_dict = {
-            c["_cluster"]: max(math.ceil(c["count"] / MatchingConfig.BUCKET_SIZE), 1)
-            for c in clusters_info
-        }
+        return data.mapInPandas(_set_clusters, schema=schema)
 
     # Fit in "sample" mode
 
@@ -1337,7 +1361,7 @@ class SparkFaissExtension(FaissExtension):
         control, test = self._build_shuffled_frames(session)
         neighbors_pairs, bc_n_neighbors = self._search_cluster_pairs(control, test)
         result = self._aggregate_neighbors(neighbors_pairs)
-        return result, [bc_n_neighbors]
+        return result, [bc_n_neighbors] if bc_n_neighbors is not None else []
 
     def _build_shuffled_frames(
         self,
@@ -1425,19 +1449,32 @@ class SparkFaissExtension(FaissExtension):
             data (spark.DataFrame): Input DataFrame with ``index`` and ``_features``
                 columns.
         """
+        probes = MatchingConfig.FAISS_N_PROBES
+        probes = min(probes if probes > 0 else self.n_neighbors, len(self._centroids))
+        if self._jvm_shuffle is not None:
+            clustered = self._jvm_shuffle.route_queries(data, probes)
+            if self._clustered_test is not None:
+                self._clustered_test.unpersist(blocking=True)
+        else:
+            clustered = self._route_queries_python(data, probes)
+        self._clustered_test = clustered.persist(MatchingConfig.FAISS_PERSIST_POLITIC)
+        test_info = (
+            self._clustered_test.select(F.explode(F.col("_cluster")).alias("_cluster"))
+            .groupBy("_cluster")
+            .count()
+            .collect()
+        )
+        self._test_clusters_dict = {
+            t["_cluster"]: max(math.ceil(t["count"] / MatchingConfig.BUCKET_SIZE), 1)
+            for t in test_info
+        }
+
+    def _route_queries_python(
+        self, data: spark.DataFrame, probes: int
+    ) -> spark.DataFrame:
         sc = data.sparkSession.sparkContext
         bc_clusters = sc.broadcast(self._centroids)
-
-        bc_clusters_search = sc.broadcast(
-            min(
-                (
-                    MatchingConfig.FAISS_N_PROBES
-                    if MatchingConfig.FAISS_N_PROBES > 0
-                    else self.n_neighbors
-                ),
-                len(self._centroids),
-            )
-        )
+        bc_clusters_search = sc.broadcast(probes)
 
         def _partition_search(
             it: Iterable[pd.DataFrame],
@@ -1469,26 +1506,13 @@ class SparkFaissExtension(FaissExtension):
             ]
         )
 
-        self._clustered_test = data.mapInPandas(
-            _partition_search, schema=schema
-        ).persist(MatchingConfig.FAISS_PERSIST_POLITIC)
-        test_info = (
-            self._clustered_test.select(F.explode(F.col("_cluster")).alias("_cluster"))
-            .groupBy("_cluster")
-            .count()
-            .collect()
-        )
-
-        self._test_clusters_dict = {
-            t["_cluster"]: max(math.ceil(t["count"] / MatchingConfig.BUCKET_SIZE), 1)
-            for t in test_info
-        }
+        return data.mapInPandas(_partition_search, schema=schema)
 
     def _search_cluster_pairs(
         self,
         control: spark.DataFrame,
         test: spark.DataFrame,
-    ) -> tuple[spark.DataFrame, Broadcast]:
+    ) -> tuple[spark.DataFrame, Broadcast | None]:
         """
         Search for nearest neighbors within cluster pairs.
 
@@ -1501,6 +1525,9 @@ class SparkFaissExtension(FaissExtension):
         Returns:
             tuple: (neighbors_pairs DataFrame, bc_n_neighbors Broadcast variable)
         """
+        if self._jvm_shuffle is not None:
+            return self._jvm_shuffle.search_pairs(control, test, self.n_neighbors), None
+
         sc = test.sparkSession.sparkContext
         bc_n_neighbors = sc.broadcast(self.n_neighbors)
 
@@ -1679,7 +1706,6 @@ class SparkFaissExtension(FaissExtension):
             )._backend_data.data.to_spark(index_col="index")
         )
 
-        self._data_size = operating_data.count()
         vectorized_data = self._vectorize_data(operating_data)
 
         if mode in ["auto", "fit"]:
@@ -1732,6 +1758,12 @@ class SparkFaissExtension(FaissExtension):
         clustered_test = getattr(self, "_clustered_test", None)
         if clustered_test is not None:
             clustered_test.unpersist(blocking=True)
+
+        jvm_shuffle = getattr(self, "_jvm_shuffle", None)
+        if jvm_shuffle is not None:
+            jvm_shuffle.close()
+            self._jvm_shuffle = None
+            self._fitted = False
 
     def __enter__(self) -> SparkFaissExtension:
         """
