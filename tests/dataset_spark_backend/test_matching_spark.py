@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -5,6 +7,7 @@ import pytest
 pytest.importorskip("pyspark")
 
 from hypex import Matching
+from hypex.config import MatchingConfig
 from hypex.dataset import (
     AdditionalMatchingRole,
     Dataset,
@@ -42,7 +45,21 @@ def _match_roles():
 
 
 @pytest.mark.parametrize("n_neighbors", [1, 2])
-def test_matching_spark_matches_pandas(spark_session, n_neighbors):
+@pytest.mark.parametrize(
+    "fit_mode",
+    [
+        "shuffle",
+        pytest.param(
+            "scala",
+            marks=pytest.mark.skipif(
+                os.environ.get("HYPEX_TEST_SCALA_MATCHING") != "1",
+                reason="requires the Scala matching JAR and native FAISS library",
+            ),
+        ),
+    ],
+)
+def test_matching_spark_matches_pandas(spark_session, monkeypatch, n_neighbors, fit_mode):
+    monkeypatch.setattr(MatchingConfig, "FAISS_FIT_MODE", fit_mode)
     df = _match_frame()
     ds_pd = Dataset(roles=_match_roles(), data=df)
     ds_sp = Dataset(
