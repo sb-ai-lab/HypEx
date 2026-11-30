@@ -682,8 +682,7 @@ class SparkFaissExtension(FaissExtension):
         PREDICT_SCHEMA (StructType): Schema for prediction results DataFrame.
         CLUSTERING_METHODS_MAPPER (ClassVar[dict]): Mapping of clustering
             method names to their corresponding model classes and parameters.
-        _FIT_DISPATCH (ClassVar[dict]): Mapping of fit mode names to their
-            corresponding handler method names.
+        _MODE_DISPATCH (ClassVar[dict]): Fit and predict methods for each mode.
 
     See Also:
         CachingIndex: Executor-side LRU cache for FAISS indexes.
@@ -718,11 +717,12 @@ class SparkFaissExtension(FaissExtension):
         },
     }
 
-    _FIT_DISPATCH: ClassVar[dict[str, str]] = {
-        "sample": "_fit_sample",
-        "cluster": "_fit_cluster",
-        "full": "_fit_full",
-        "shuffle": "_fit_shuffle",
+    _MODE_DISPATCH: ClassVar[dict[str, tuple[str, str]]] = {
+        "sample": ("_fit_sample", "_predict_transmission"),
+        "cluster": ("_fit_cluster", "_predict_transmission"),
+        "full": ("_fit_full", "_predict_transmission"),
+        "shuffle": ("_fit_shuffle", "_predict_shuffle"),
+        "scala": ("_fit_scala", "_predict_scala"),
     }
 
     def __init__(
@@ -750,19 +750,23 @@ class SparkFaissExtension(FaissExtension):
         self.storage: FaissIndexStorage | None = None
         self._data_size: int | None = None
 
-        self._fitted: bool = False
-        self.new_execution_flag: bool = False
+        self._fit_mode: str | None = None
         self._sharded_rdd: RDD | None = None
         self._clustered_control: spark.DataFrame | None = None
         self._clustered_test: spark.DataFrame | None = None
         self._centroids: np.ndarray | None = None
-        self._jvm_shuffle: SparkShuffleMatching | None = None
+        self._scala_matching: SparkShuffleMatching | None = None
         self._control_clusters_dict: dict[int, int] = {}
         self._test_clusters_dict: dict[int, int] = {}
+
+    @property
+    def _fitted(self) -> bool:
+        return self._fit_mode is not None
 
     def _vectorize_data(
         self,
         data: spark.DataFrame,
+        fit_mode: str,
     ) -> spark.DataFrame:
         """
         Assemble feature columns into a single vector column for FAISS.
@@ -774,10 +778,10 @@ class SparkFaissExtension(FaissExtension):
         Args:
             data (spark.DataFrame): Input Spark DataFrame containing numeric
                 features and an ``index`` column.
+            fit_mode (str): Spark execution mode selecting the feature representation.
 
         Returns:
-            spark.DataFrame: DataFrame with an additional ``_features`` column
-                of type ``pyspark.ml.linalg.Vector``.
+            spark.DataFrame: DataFrame with a ``_features`` array or ML vector column.
 
         Raises:
             TypeError: If any feature column has a string/categorical type.
@@ -794,21 +798,19 @@ class SparkFaissExtension(FaissExtension):
         ):
             raise TypeError("Unencoded categorical features are not allowed!")
 
-        if MatchingConfig.FAISS_FIT_MODE == "shuffle":
+        if fit_mode in ("shuffle", "scala"):
             return data.select(
                 F.col("index"),
                 F.array(
                     *[F.col(col).cast(FloatType()) for col in self.feature_cols]
                 ).alias("_features"),
             )
-        else:
-            vecAssembler = VectorAssembler(
-                inputCols=self.feature_cols,
-                outputCol="_features",
-                handleInvalid="keep",
-            )
-
-            return vecAssembler.transform(data)
+        assembler = VectorAssembler(
+            inputCols=self.feature_cols,
+            outputCol="_features",
+            handleInvalid="keep",
+        )
+        return assembler.transform(data)
 
     # ================================================================
     # FIT PHASE
@@ -818,6 +820,7 @@ class SparkFaissExtension(FaissExtension):
         self,
         vectorized_data: spark.DataFrame,
         model_name: str | None,
+        fit_mode: str,
     ) -> SparkFaissExtension:
         """
         Build distributed FAISS indexes across Spark partitions.
@@ -833,16 +836,15 @@ class SparkFaissExtension(FaissExtension):
             ``IndexFlatL2`` index (no shared quantizer).
         - **"shuffle"**: Uses cluster-based partitioning for efficient
             nearest neighbor search.
-
-        After training, each partition builds a local ``IndexIDMap`` on top of
-        the shared quantizer, and the serialized indexes are persisted as an RDD.
+        - **"scala"**: Uses JVM routing and search within cluster buckets.
 
         Args:
             vectorized_data (spark.DataFrame): Input DataFrame with the
                 ``_features`` vector column.
             model_name (str | None): Clustering model name for "cluster" and
-                "shuffle" modes (e.g., "k-means", "birch"). Ignored in "sample"
+                "shuffle"/"scala" modes (e.g., "k-means", "birch"). Ignored in "sample"
                 and "full" modes. Defaults to None.
+            fit_mode (str): Spark execution mode to fit.
 
         Returns:
             SparkFaissExtension: Self, for method chaining.
@@ -850,38 +852,20 @@ class SparkFaissExtension(FaissExtension):
         Raises:
             ValueError: If the fit mode in MatchingConfig is not supported.
         """
-        mode = MatchingConfig.FAISS_FIT_MODE
-        handler_name = self._FIT_DISPATCH.get(mode)
-        if handler_name is None:
-            raise ValueError(f"Incorrect faiss fit mode: '{mode}'")
+        handlers = self._MODE_DISPATCH.get(fit_mode)
+        if handlers is None:
+            raise ValueError(f"Incorrect faiss fit mode: '{fit_mode}'")
 
-        if self._jvm_shuffle is not None:
-            self.unpersist()
-
-        session = vectorized_data.sparkSession
-        if mode == "shuffle":
-            engine = MatchingConfig.FAISS_SHUFFLE_ENGINE
-            if engine == "scala":
-                self._jvm_shuffle = SparkShuffleMatching(
-                    session,
-                    MatchingConfig.FAISS_CHUNK_SIZE,
-                    MatchingConfig.FAISS_JVM_THREADS,
-                )
-            elif engine != "python":
-                raise ValueError(f"Incorrect FAISS shuffle engine: {engine!r}")
-
-        try:
-            self.storage = FaissIndexStorage(session)
-            self._data_size = vectorized_data.count()
-            self._compute_cluster_params()
-            getattr(self, handler_name)(vectorized_data, model_name)
-        except Exception:
-            if self._jvm_shuffle is not None:
-                self.unpersist()
-            raise
-
-        self._fitted = True
+        self.unpersist()
+        self._fit_mode = None
+        self.storage = FaissIndexStorage(vectorized_data.sparkSession)
+        getattr(self, handlers[0])(vectorized_data, model_name)
+        self._fit_mode = fit_mode
         return self
+
+    def _prepare_fit(self, data: spark.DataFrame) -> None:
+        self._data_size = data.count()
+        self._compute_cluster_params()
 
     # Formatting clusters for "cluster" mode
 
@@ -1019,29 +1003,7 @@ class SparkFaissExtension(FaissExtension):
 
         self._clustering_model = model
 
-    # Assign train data to cluster in "shuffle" mode
-
-    def _prepare_data_for_shuffle_mode(
-        self, data: spark.DataFrame, model_name: str
-    ) -> None:
-        """
-        Perform clustering and prepare data for shuffle mode.
-
-        Uses the pre-trained clustering model to assign each control group
-        observation to a cluster, then computes the cluster size distribution
-        for later use in the predict phase.
-
-        Args:
-            data (spark.DataFrame): Input DataFrame with ``index`` and ``_features``
-                columns.
-            model_name (str): Name of the clustering algorithm used for training.
-        """
-        self._prefit(vectorized_data=data, model_name=model_name)
-        if self._jvm_shuffle is not None:
-            self._jvm_shuffle.set_centroids(self._centroids)
-            clustered = self._jvm_shuffle.route_donors(data)
-        else:
-            clustered = self._route_donors_python(data)
+    def _store_control_clusters(self, clustered: spark.DataFrame) -> None:
         self._clustered_control = clustered.persist(MatchingConfig.FAISS_PERSIST_POLITIC)
         clusters_info = self._clustered_control.groupBy("_cluster").count().collect()
         self._control_clusters_dict = {
@@ -1101,6 +1063,7 @@ class SparkFaissExtension(FaissExtension):
                 ``_features`` vector column.
             model_name (str | None): Not used in sample mode. Defaults to None.
         """
+        self._prepare_fit(vectorized_data)
         X = self._collect_training_sample(vectorized_data)
         self._train_ivf_on_array(X)
         self._build_and_persist_sharded_rdd(
@@ -1108,7 +1071,6 @@ class SparkFaissExtension(FaissExtension):
             partition_func=_spark_partition_fit,
             broadcast_index=True,
         )
-        self.new_execution_flag = False
 
     def _collect_training_sample(self, vectorized_data: spark.DataFrame) -> np.ndarray:
         """
@@ -1168,6 +1130,7 @@ class SparkFaissExtension(FaissExtension):
             model_name (str | None): Clustering model name (e.g., "k-means", "birch").
                 Defaults to None (uses "k-means").
         """
+        self._prepare_fit(vectorized_data)
         self._prefit(vectorized_data=vectorized_data, model_name=model_name)
         self.index.nprobe = min(self._nprobe, self.index.nlist)
         self._build_and_persist_sharded_rdd(
@@ -1175,7 +1138,6 @@ class SparkFaissExtension(FaissExtension):
             partition_func=_spark_partition_fit,
             broadcast_index=True,
         )
-        self.new_execution_flag = False
 
     # Fit in "full" mode
 
@@ -1195,13 +1157,13 @@ class SparkFaissExtension(FaissExtension):
                 ``_features`` vector column.
             model_name (str | None): Not used in full mode. Defaults to None.
         """
+        self._prepare_fit(vectorized_data)
         self.index = None
         self._build_and_persist_sharded_rdd(
             vectorized_data,
             partition_func=_spark_full_partition_fit,
             broadcast_index=False,
         )
-        self.new_execution_flag = False
 
     # Fit in "shuffle" mode
 
@@ -1222,11 +1184,29 @@ class SparkFaissExtension(FaissExtension):
             model_name (str | None): Clustering model name (e.g., "k-means", "birch").
                 Defaults to None (uses "k-means").
         """
-        features = ["index", "_features"]
-        self._prepare_data_for_shuffle_mode(
-            vectorized_data.select(*features), model_name
+        data = vectorized_data.select("index", "_features")
+        self._prepare_fit(data)
+        self._prefit(data, model_name)
+        self._store_control_clusters(self._route_donors_python(data))
+
+    def _fit_scala(
+        self, vectorized_data: spark.DataFrame, model_name: str | None
+    ) -> None:
+        matching = SparkShuffleMatching(
+            vectorized_data.sparkSession,
+            MatchingConfig.FAISS_CHUNK_SIZE,
+            MatchingConfig.FAISS_JVM_THREADS,
         )
-        self.new_execution_flag = True
+        self._scala_matching = matching
+        try:
+            data = vectorized_data.select("index", "_features")
+            self._prepare_fit(data)
+            self._prefit(data, model_name)
+            matching.set_centroids(self._centroids)
+            self._store_control_clusters(matching.route_donors(data))
+        except Exception:
+            self.unpersist()
+            raise
 
     # General RDD constructor
 
@@ -1271,39 +1251,13 @@ class SparkFaissExtension(FaissExtension):
         self,
         test_data: spark.DataFrame,
         storage_level: Literal["MEMORY_ONLY", "MEMORY_AND_DISK", "DISK_ONLY"] | None,
+        fit_mode: str,
     ) -> Dataset:
-        """
-        Perform distributed nearest-neighbor search across Spark partitions.
-
-        The prediction pipeline consists of the following steps:
-
-        1. Deserialize partition indexes and save them as ``.index`` files.
-        2. Distribute the ``.index`` files to all executors via ``SparkFiles``.
-        3. On each executor, iteratively load batches of query vectors and
-           search against all partition indexes, using the ``CachingIndex``
-           to avoid redundant deserialization.
-        4. Collect the top-``n_neighbors`` results and wrap them in a
-           Spark DataFrame with the ``PREDICT_SCHEMA`` schema.
-        5. Clean up temporary files after materialization.
-
-        Args:
-            test_data (spark.DataFrame): Input DataFrame with the ``_features``
-                vector column containing query vectors.
-            storage_level (Literal | None): Storage strategy for cached results.
-                Options: "MEMORY_ONLY", "MEMORY_AND_DISK", "DISK_ONLY".
-                Defaults to None (uses "MEMORY_AND_DISK").
-
-        Returns:
-            Dataset: A Dataset containing the matched neighbor indices, indexed
-                by the original row index.
-        """
+        """Search with the fitted mode and materialize the matched indices."""
         storage_level = storage_level or "MEMORY_AND_DISK"
 
-        if self.new_execution_flag:
-            result, broadcasts = self._predict_shuffle(test_data)
-        else:
-            result, broadcasts = self._predict_transmission(test_data)
-
+        handler = self._MODE_DISPATCH[fit_mode][1]
+        result, broadcasts = getattr(self, handler)(test_data)
         return self._persist_and_finalize(result, storage_level, broadcasts)
 
     # Predict finalizer
@@ -1353,15 +1307,23 @@ class SparkFaissExtension(FaissExtension):
         Returns:
             tuple: (result Dataset, list of Broadcast variables to clean up)
         """
-        features = ["index", "_features"]
-        data = test_data.select(*features)
-        self._test_group_clustering(data)
-
-        session = test_data.sparkSession
-        control, test = self._build_shuffled_frames(session)
+        data = test_data.select("index", "_features")
+        clustered = self._route_queries_python(data, self._cluster_probe_count())
+        self._store_test_clusters(clustered)
+        control, test = self._build_shuffled_frames(test_data.sparkSession)
         neighbors_pairs, bc_n_neighbors = self._search_cluster_pairs(control, test)
-        result = self._aggregate_neighbors(neighbors_pairs)
-        return result, [bc_n_neighbors] if bc_n_neighbors is not None else []
+        return self._aggregate_neighbors(neighbors_pairs), [bc_n_neighbors]
+
+    def _predict_scala(
+        self, test_data: spark.DataFrame
+    ) -> tuple[Dataset, list[Broadcast]]:
+        data = test_data.select("index", "_features")
+        matching = self._scala_matching
+        clustered = matching.route_queries(data, self._cluster_probe_count())
+        self._store_test_clusters(clustered)
+        control, test = self._build_shuffled_frames(test_data.sparkSession)
+        neighbors_pairs = matching.search_pairs(control, test, self.n_neighbors)
+        return self._aggregate_neighbors(neighbors_pairs), []
 
     def _build_shuffled_frames(
         self,
@@ -1438,25 +1400,13 @@ class SparkFaissExtension(FaissExtension):
         ]
         return session.createDataFrame(rows, columns)
 
-    def _test_group_clustering(self, data: spark.DataFrame) -> None:
-        """
-        Assign test group observations to clusters.
-
-        For each test observation, find the nearest clusters using the
-        pre-trained clustering model.
-
-        Args:
-            data (spark.DataFrame): Input DataFrame with ``index`` and ``_features``
-                columns.
-        """
+    def _cluster_probe_count(self) -> int:
         probes = MatchingConfig.FAISS_N_PROBES
-        probes = min(probes if probes > 0 else self.n_neighbors, len(self._centroids))
-        if self._jvm_shuffle is not None:
-            clustered = self._jvm_shuffle.route_queries(data, probes)
-            if self._clustered_test is not None:
-                self._clustered_test.unpersist(blocking=True)
-        else:
-            clustered = self._route_queries_python(data, probes)
+        return min(probes if probes > 0 else self.n_neighbors, len(self._centroids))
+
+    def _store_test_clusters(self, clustered: spark.DataFrame) -> None:
+        if self._clustered_test is not None:
+            self._clustered_test.unpersist(blocking=True)
         self._clustered_test = clustered.persist(MatchingConfig.FAISS_PERSIST_POLITIC)
         test_info = (
             self._clustered_test.select(F.explode(F.col("_cluster")).alias("_cluster"))
@@ -1512,7 +1462,7 @@ class SparkFaissExtension(FaissExtension):
         self,
         control: spark.DataFrame,
         test: spark.DataFrame,
-    ) -> tuple[spark.DataFrame, Broadcast | None]:
+    ) -> tuple[spark.DataFrame, Broadcast]:
         """
         Search for nearest neighbors within cluster pairs.
 
@@ -1525,9 +1475,6 @@ class SparkFaissExtension(FaissExtension):
         Returns:
             tuple: (neighbors_pairs DataFrame, bc_n_neighbors Broadcast variable)
         """
-        if self._jvm_shuffle is not None:
-            return self._jvm_shuffle.search_pairs(control, test, self.n_neighbors), None
-
         sc = test.sparkSession.sparkContext
         bc_n_neighbors = sc.broadcast(self.n_neighbors)
 
@@ -1686,7 +1633,7 @@ class SparkFaissExtension(FaissExtension):
                 - "predict": Search the index only (requires prior ``fit``).
                 Defaults to None (treated as "auto").
             **kwargs: Additional keyword arguments, including:
-                - ``model`` (str): Clustering model for "cluster" and "shuffle" modes.
+                - ``model`` (str): Clustering model for "cluster", "shuffle" and "scala".
                   Options: "k-means", "birch". Defaults to "k-means".
 
         Returns:
@@ -1698,38 +1645,30 @@ class SparkFaissExtension(FaissExtension):
                 or if the sharded RDD has not been built before prediction.
         """
         mode = mode or "auto"
-        operating_data = (
-            data._backend_data.data.to_spark(index_col="index")
-            if self.mahalanobis is None
-            else self._mahalanobis_transform(
-                data, self.mahalanobis
-            )._backend_data.data.to_spark(index_col="index")
-        )
-
-        vectorized_data = self._vectorize_data(operating_data)
-
         if mode in ["auto", "fit"]:
+            fit_mode = MatchingConfig.FAISS_FIT_MODE
+            operating_data = self._mahalanobis_transform(
+                data, self.mahalanobis
+            ).raw_data.to_spark(index_col="index")
+            vectorized_data = self._vectorize_data(operating_data, fit_mode)
             model_name = kwargs.get("model", "k-means")
-            self._fit(vectorized_data=vectorized_data, model_name=model_name)
+            self._fit(vectorized_data, model_name, fit_mode)
 
         if mode in ["auto", "predict"]:
             if test_data is None:
                 raise ValueError("test_data is needed for evaluation")
-            if not self._fitted:
+            fit_mode = self._fit_mode
+            if fit_mode is None:
                 raise ValueError(
                     "Index is not created yet. Call 'fit' before 'predict'."
                 )
 
-            test_operating_data = (
-                test_data._backend_data.data.to_spark(index_col="index")
-                if self.mahalanobis is None
-                else self._mahalanobis_transform(
-                    test_data, self.mahalanobis
-                )._backend_data.data.to_spark(index_col="index")
-            )
-            vectorized_test = self._vectorize_data(test_operating_data)
+            test_operating_data = self._mahalanobis_transform(
+                test_data, self.mahalanobis
+            ).raw_data.to_spark(index_col="index")
+            vectorized_test = self._vectorize_data(test_operating_data, fit_mode)
 
-            return self._predict(vectorized_test, data.get_storage_level())
+            return self._predict(vectorized_test, data.get_storage_level(), fit_mode)
 
         return self
 
@@ -1759,11 +1698,11 @@ class SparkFaissExtension(FaissExtension):
         if clustered_test is not None:
             clustered_test.unpersist(blocking=True)
 
-        jvm_shuffle = getattr(self, "_jvm_shuffle", None)
-        if jvm_shuffle is not None:
-            jvm_shuffle.close()
-            self._jvm_shuffle = None
-            self._fitted = False
+        scala_matching = getattr(self, "_scala_matching", None)
+        if scala_matching is not None:
+            scala_matching.close()
+            self._scala_matching = None
+            self._fit_mode = None
 
     def __enter__(self) -> SparkFaissExtension:
         """

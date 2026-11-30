@@ -110,7 +110,7 @@ class MatchingConfig:
             additional iteration overhead.
             Defaults to 4096.
 
-        FAISS_FIT_MODE (Literal["sample", "cluster", "full", "shuffle"]):
+        FAISS_FIT_MODE (Literal["sample", "cluster", "full", "shuffle", "scala"]):
             Strategy for building the search structures during the
             distributed fit phase.
 
@@ -140,6 +140,9 @@ class MatchingConfig:
               sub-groups buckets. No index files are distributed; the
               driver only collects centroids and per-cluster counters.
 
+            - ``"scala"``: uses the same bucketed search with JVM centroid
+              routing and FAISS search via JNI.
+
             Defaults to ``"shuffle"``.
 
         CACHING_INDEX_MAX_SIZE (int): Maximum number of serialized FAISS
@@ -168,7 +171,7 @@ class MatchingConfig:
             Defaults to 8.
 
         BUCKET_SIZE (int): Maximum number of rows allowed in a single
-            co-grouped task during the ``"shuffle"`` fit and predict phases.
+            co-grouped task during the ``"shuffle"`` and ``"scala"`` modes.
             When a cluster (on either the control or query side) exceeds
             this threshold, it is split into multiple salted sub-groups
             (``n_salt`` or ``n_bucket`` = ``ceil(cluster_size / BUCKET_SIZE)``),
@@ -186,10 +189,9 @@ class MatchingConfig:
     FAISS_SAMPLE_TARGET: ClassVar[int] = 5_000_000
     FAISS_DRIVER_INDEX_LIMIT: ClassVar[int] = 5_000_000
     FAISS_CHUNK_SIZE: ClassVar[int] = 4096
-    FAISS_FIT_MODE: ClassVar[Literal["sample", "cluster", "full", "shuffle"]] = (
-        "shuffle"
-    )
-    FAISS_SHUFFLE_ENGINE: ClassVar[Literal["python", "scala"]] = "python"
+    FAISS_FIT_MODE: ClassVar[
+        Literal["sample", "cluster", "full", "shuffle", "scala"]
+    ] = "shuffle"
     FAISS_JVM_THREADS: ClassVar[int] = 1
     CACHING_INDEX_MAX_SIZE: ClassVar[int] = 5
     FAISS_N_PROBES: int = 8
