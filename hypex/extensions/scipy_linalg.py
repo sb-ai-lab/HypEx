@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd  # type: ignore
 
-from .._spark import Correlation, F, LinearRegression, VectorAssembler
+from .._spark import Correlation, F, LinearRegression, Summarizer, VectorAssembler
 from ..dataset import Dataset
 from ..dataset.backends import PandasDataset, SparkDataset
 from ..dataset.roles import FeatureRole, TargetRole
@@ -64,16 +64,18 @@ class SparkUniteCovExtension(UniteCovExtension):
         cls, data: Dataset, columns: list[str]
     ) -> tuple[np.ndarray, int]:
         frame = data.raw_data[columns].to_spark().na.drop()
-        stats = frame.agg(
-            F.count("*"), *[F.stddev_samp(column) for column in columns]
-        ).first()
-        size = stats[0]
-        cls._validate_group_size(size)
-        std = np.asarray(stats[1:], dtype=float)
-
+        summarizer = Summarizer.metrics("count", "std")
         assembler = VectorAssembler(inputCols=columns)
         vector_column = assembler.getOutputCol()
         vectors = assembler.transform(frame).select(vector_column)
+        summary = summarizer.summary(F.col(vector_column))
+        summary = vectors.select(summary).first()[0]
+
+        size = summary["count"]
+        std = summary["std"].toArray()
+
+        cls._validate_group_size(size)
+
         matrix = Correlation.corr(vectors, vector_column, method="pearson").first()[0]
         covariance = matrix.toArray() * std[:, None]
         covariance *= std[None, :]
