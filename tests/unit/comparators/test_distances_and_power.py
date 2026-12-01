@@ -9,7 +9,7 @@ from scipy.stats import norm
 
 from hypex.comparators import PSI, MahalanobisDistance, MDEBySize
 from hypex.dataset import FeatureRole, GroupingRole, TargetRole
-from hypex.utils import NotSuitableFieldError
+from hypex.utils import BackendsEnum, NotSuitableFieldError
 
 from ._utils import build_dataset, to_pandas
 
@@ -175,6 +175,33 @@ def test_mahalanobis_matches_numpy_cholesky(two_group_features) -> None:
     np.testing.assert_allclose(
         to_pandas(result).to_numpy(dtype=float), expected, atol=TOL
     )
+
+
+@pytest.mark.spark
+@pytest.mark.parametrize("offset", [10_000_000, 100_000_000])
+def test_mahalanobis_recovers_covariance_for_sparse_spark_data(
+    spark_session, offset: int
+) -> None:
+    indicators = [f"k{i}" for i in range(5)]
+    features = ["x", "y", *indicators]
+    frame = spark_session.range(100, numPartitions=2).selectExpr(
+        "id % 2 AS g",
+        f"CAST(id % 11 AS DOUBLE) + {offset} AS x",
+        f"CAST(id % 11 AS DOUBLE) + {3 * offset} AS y",
+        *[f"CAST(id % 5 = {i} AS DOUBLE) AS {name}" for i, name in enumerate(indicators)],
+    )
+    roles = {name: FeatureRole() for name in features}
+    roles["g"] = GroupingRole()
+    data = build_dataset(frame, roles, backend=BackendsEnum.spark, session=spark_session)
+
+    transform = MahalanobisDistance.calc(data, group_field="g", target_fields=features)
+    factor = np.linalg.inv(to_pandas(transform).to_numpy().T)
+    ids = np.arange(100)
+    values = np.column_stack((ids % 11, ids % 11, np.eye(5)[ids % 5]))
+    expected = (np.cov(values[::2].T) + np.cov(values[1::2].T)) / 2
+    expected += 1e-8 * np.eye(len(features))
+
+    np.testing.assert_allclose(factor @ factor.T, expected, rtol=1e-7, atol=1e-8)
 
 
 def test_mahalanobis_weights_change_transform(two_group_features) -> None:

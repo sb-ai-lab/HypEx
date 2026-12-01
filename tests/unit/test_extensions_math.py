@@ -329,6 +329,40 @@ def test_cholesky_epsilon_regularises_singular_matrix() -> None:
     assert np.isfinite(lower.to_numpy(dtype=float)).all()
 
 
+def test_cholesky_regularises_large_singular_covariance() -> None:
+    cov = np.full((2, 2), 1.4e13)
+    lower = _frame(CholeskyExtension().calc(_matrix_ds(cov))).to_numpy()
+    assert np.all(lower.diagonal() > 0)
+    np.testing.assert_allclose(lower @ lower.T, cov, rtol=1e-14)
+
+
+def test_cholesky_corrects_negative_eigenvalue_left_by_fixed_jitter() -> None:
+    variances = np.geomspace(0.111900559, 4.16799708e14, num=44)
+    scales = np.sqrt(variances)
+    cov = np.diag(variances)
+    cov[-2, -1] = cov[-1, -2] = scales[-2] * scales[-1] * (1.0 + 2.75e-14)
+
+    lower = _frame(CholeskyExtension().calc(_matrix_ds(cov))).to_numpy()
+
+    assert np.all(lower.diagonal() > 0)
+    np.testing.assert_allclose(
+        lower @ lower.T, cov + 1e-8 * np.eye(44), rtol=1e-13
+    )
+
+
+@pytest.mark.parametrize("invalid", [np.nan, np.inf])
+def test_cholesky_rejects_non_finite_covariance(invalid: float) -> None:
+    cov = np.array([[1.0, invalid], [invalid, 1.0]])
+    with pytest.raises(ValueError, match="Covariance matrix contains NaN or infinite"):
+        CholeskyExtension().calc(_matrix_ds(cov))
+
+
+def test_cholesky_still_rejects_indefinite_covariance() -> None:
+    cov = np.array([[1.0, 2.0], [2.0, 1.0]])
+    with pytest.raises(np.linalg.LinAlgError):
+        CholeskyExtension().calc(_matrix_ds(cov))
+
+
 def test_inverse_extension() -> None:
     cov = _spd()
     inv = _frame(InverseExtension().calc(_matrix_ds(cov))).to_numpy(dtype=float)
