@@ -12,6 +12,7 @@ try:
     import pyspark.sql.functions as F
     from pyspark import RDD, Broadcast, SparkConf, SparkFiles, StorageLevel
     from pyspark.ml.feature import StringIndexer, VectorAssembler
+    from pyspark.ml.functions import array_to_vector, vector_to_array
     from pyspark.ml.regression import LinearRegression
     from pyspark.ml.stat import Correlation, Summarizer
     from pyspark.pandas.exceptions import PandasNotImplementedError
@@ -51,6 +52,8 @@ except ModuleNotFoundError as exc:
     StorageLevel = None
     StringIndexer = None
     VectorAssembler = None
+    array_to_vector = None
+    vector_to_array = None
     LinearRegression = None
     PandasNotImplementedError = NotImplementedError
     SparkDF = None

@@ -20,6 +20,7 @@ from ..executor import Calculator
 from ..extensions.scipy_linalg import (
     CholeskyExtension,
     InverseExtension,
+    NonFiniteCovarianceError,
     UniteCovExtension,
 )
 from ..utils import ExperimentDataEnum, NotSuitableFieldError
@@ -177,9 +178,17 @@ class MahalanobisDistance(Calculator):
             optionally the "test" dataset if `test_data` was provided.
         """
         test_data = cls._check_test_data(test_data)
-        cov = UniteCovExtension().calc(data, test_data)
+        covariance = UniteCovExtension()
+        factorization = CholeskyExtension()
+        cov = covariance.calc(data, test_data)
+        try:
+            cholesky = factorization.calc(cov)
+        except (np.linalg.LinAlgError, NonFiniteCovarianceError):
+            cholesky = None
+        if cholesky is None:
+            del cov
+            cholesky = factorization.calc(covariance.calc(data, test_data, center=True))
 
-        cholesky = CholeskyExtension().calc(cov)
         mahalanobis_transform = InverseExtension().calc(cholesky)
         # mah_cols = mahalanobis_transform.columns
         if weights is not None:

@@ -2,8 +2,17 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd  # type: ignore
+from scipy.linalg import eigvalsh
 
-from .._spark import Correlation, F, LinearRegression, Summarizer, VectorAssembler
+from .._spark import (
+    Correlation,
+    F,
+    LinearRegression,
+    Summarizer,
+    VectorAssembler,
+    array_to_vector,
+    vector_to_array,
+)
 from ..dataset import Dataset
 from ..dataset.backends import PandasDataset, SparkDataset
 from ..dataset.roles import FeatureRole, TargetRole
@@ -18,23 +27,32 @@ class UniteCovExtension(Extension):
             raise ValueError("Each group must have at least two complete rows.")
 
     @staticmethod
-    def _calc_group(data: Dataset, columns: list[str]) -> tuple[np.ndarray, int]:
+    def _calc_group(
+        data: Dataset, columns: list[str], *, center: bool
+    ) -> tuple[np.ndarray, int]:
         implementation = backend_factory.resolve_backend(UniteCovExtension, data)
         if implementation is None:
             raise ValueError(f"No covariance implementation for {data.backend_type!r}.")
-        return implementation._calc_single_data(data, columns)
+        return implementation._calc_single_data(data, columns, center=center)
 
-    def calc(self, data: Dataset, test_data: Dataset | None = None, **kwargs) -> Dataset:
-        """Compute sample covariance using complete rows within each group."""
+    def calc(
+        self,
+        data: Dataset,
+        test_data: Dataset | None = None,
+        *,
+        center: bool = False,
+        **kwargs,
+    ) -> Dataset:
+        """Compute sample covariance on complete rows, optionally centering each group."""
         columns = data.columns
         if not columns:
             raise ValueError("At least one covariance column is required.")
         if test_data is not None and set(columns) - set(test_data.columns):
             raise ValueError("Incorrect columns sets of two input datasets.")
 
-        result, size = self._calc_group(data, columns)
+        result, size = self._calc_group(data, columns, center=center)
         if test_data is not None:
-            test_cov, test_size = self._calc_group(test_data, columns)
+            test_cov, test_size = self._calc_group(test_data, columns, center=center)
             result = ((size - 1) * result + (test_size - 1) * test_cov) / (
                 size + test_size - 2
             )
@@ -49,11 +67,13 @@ class UniteCovExtension(Extension):
 class PandasUniteCovExtension(UniteCovExtension):
     @classmethod
     def _calc_single_data(
-        cls, data: Dataset, columns: list[str]
+        cls, data: Dataset, columns: list[str], *, center: bool = False
     ) -> tuple[np.ndarray, int]:
         frame = data.raw_data.loc[:, columns].dropna()
         size = len(frame)
         cls._validate_group_size(size)
+        if center:
+            frame = frame - frame.mean()
         return frame.cov(ddof=1).to_numpy(), size
 
 
@@ -61,20 +81,29 @@ class PandasUniteCovExtension(UniteCovExtension):
 class SparkUniteCovExtension(UniteCovExtension):
     @classmethod
     def _calc_single_data(
-        cls, data: Dataset, columns: list[str]
+        cls, data: Dataset, columns: list[str], *, center: bool = False
     ) -> tuple[np.ndarray, int]:
         frame = data.raw_data[columns].to_spark().na.drop()
-        summarizer = Summarizer.metrics("count", "std")
+        metrics = ("count", "std", "mean") if center else ("count", "std")
         assembler = VectorAssembler(inputCols=columns)
         vector_column = assembler.getOutputCol()
         vectors = assembler.transform(frame).select(vector_column)
-        summary = summarizer.summary(F.col(vector_column))
+        summary = Summarizer.metrics(*metrics).summary(F.col(vector_column))
         summary = vectors.select(summary).first()[0]
 
         size = summary["count"]
         std = summary["std"].toArray()
 
         cls._validate_group_size(size)
+
+        if center:
+            # Spark's sparse covariance subtracts two large uncentered moments.
+            centered = F.zip_with(
+                vector_to_array(F.col(vector_column)),
+                F.lit(summary["mean"].toArray().tolist()),
+                lambda value, mean: value - mean,
+            )
+            vectors = vectors.select(array_to_vector(centered).alias(vector_column))
 
         matrix = Correlation.corr(vectors, vector_column, method="pearson").first()[0]
         covariance = matrix.toArray() * std[:, None]
@@ -87,7 +116,27 @@ class SparkUniteCovExtension(UniteCovExtension):
         return covariance, size
 
 
+class NonFiniteCovarianceError(ValueError):
+    """A covariance matrix contains NaN or infinite values."""
+
+
 class CholeskyExtension(Extension):
+    @staticmethod
+    def _correct_normalized_roundoff(matrix: np.ndarray, roundoff: float) -> bool:
+        try:
+            minimum = eigvalsh(matrix, subset_by_index=(0, 0))[0]
+        except (ValueError, np.linalg.LinAlgError, MemoryError):
+            return False
+
+        # The diagonal is near one, so this bound is relative to unit variance.
+        tolerance = np.sqrt(np.finfo(matrix.dtype).eps)
+        if minimum < -tolerance:
+            return False
+
+        shift = roundoff - min(0.0, minimum)
+        matrix.flat[:: len(matrix) + 1] += shift
+        return True
+
     def calc(self, data: Dataset, epsilon: float = 1e-8):
         """
         Args
@@ -96,13 +145,40 @@ class CholeskyExtension(Extension):
                 features covariance matrix;
 
             epsilon: `float`
-                Correction to result matrix.By default is `1e-8`.
+                Diagonal correction, defaulting to `1e-8`. A positive value
+                also allows a scale-aware retry for floating-point roundoff.
 
         """
-        cov = data.raw_data.to_numpy()
-        cov = cov + np.eye(cov.shape[0]) * epsilon
+        matrix = data.raw_data.to_numpy()
+        if not np.isfinite(matrix).all():
+            raise NonFiniteCovarianceError(
+                "Covariance matrix contains NaN or infinite values."
+            )
+
+        cov = matrix + np.eye(matrix.shape[0]) * epsilon
+        try:
+            lower = np.linalg.cholesky(cov)
+        except np.linalg.LinAlgError:
+            diagonal = cov.diagonal()
+            if epsilon <= 0 or np.any(diagonal <= 0):
+                raise
+
+            # The absolute correction can round away for large variances.
+            scale = np.sqrt(diagonal)
+            normalized = cov / scale[:, None]
+            normalized /= scale[None, :]
+            roundoff = np.finfo(normalized.dtype).eps * len(normalized)
+            normalized.flat[:: len(normalized) + 1] += roundoff
+            try:
+                lower = np.linalg.cholesky(normalized)
+            except np.linalg.LinAlgError:
+                if not self._correct_normalized_roundoff(normalized, roundoff):
+                    raise
+                lower = np.linalg.cholesky(normalized)
+            lower *= scale[:, None]
+
         return self.result_to_dataset(
-            pd.DataFrame(np.linalg.cholesky(cov), columns=data.columns),
+            pd.DataFrame(lower, columns=data.columns),
             {column: FeatureRole() for column in data.columns},
         )
 
