@@ -1,8 +1,18 @@
 package hypex.matching;
 
+import org.apache.spark.SparkEnv;
+import org.apache.spark.SparkFiles;
+
 final class NativeFaiss {
     static {
-        System.loadLibrary("hypex_faiss");
+        SparkEnv env = SparkEnv.get();
+        String archiveLibrary = env == null ? "" :
+            env.conf().get("spark.hypex.nativeArchiveLibrary", "");
+        if (archiveLibrary.isEmpty()) {
+            System.loadLibrary("hypex_faiss");
+        } else {
+            System.load(SparkFiles.get(archiveLibrary));
+        }
     }
 
     static native long open(int dimension, int threads);

@@ -13,7 +13,7 @@ work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 
 mkdir -p "$output_dir" "$work_dir/classes"
-"$JAVA_HOME/bin/javac" --release 8 -d "$work_dir/classes" \
+"$JAVA_HOME/bin/javac" --release 8 -classpath "$spark_jars/*" -d "$work_dir/classes" \
     "$source_dir/src/main/java/hypex/matching/NativeFaiss.java"
 "$JAVA_HOME/bin/java" -Dscala.usejavacp=true -cp "$spark_jars/*" scala.tools.nsc.Main \
     -classpath "$spark_jars/*:$work_dir/classes" -target:jvm-1.8 \

@@ -98,13 +98,13 @@ def _pack_native(
                 if path.is_dir():
                     bundle.add(path, arcname=path.relative_to(wheel_root).as_posix())
             subdir = native_dir.relative_to(wheel_root).as_posix()
-            return f"./{_NATIVE_ARCHIVE}/{subdir}"
+            return f"{_NATIVE_ARCHIVE}/{subdir}"
         for library in sorted(native_dir.iterdir()):
             if library.is_file() and (
                 library.name.endswith((".so", ".dylib")) or ".so." in library.name
             ):
                 bundle.add(library, arcname=library.name)
-    return f"./{_NATIVE_ARCHIVE}"
+    return _NATIVE_ARCHIVE
 
 
 def _pack_python(package_dir: Path, archive: Path) -> None:
@@ -138,12 +138,13 @@ def start_scala_matching(
     ships the installed HypEx Python code to workers. Use `jar_path` and
     `native_dir` to override the packaged artifacts with driver-local paths.
 
-    On YARN, Spark distributes the native libraries directly from `native_dir`.
-    Pass `executor_library_path` if libraries are already installed on executors
-    or if you use another cluster manager. Local mode uses the driver's libraries.
+    On YARN and Kubernetes, Spark distributes the native libraries from
+    `native_dir`. For Kubernetes, the bundled libraries must match the executor
+    OS and architecture. Pass `executor_library_path` for preinstalled libraries
+    or when using another cluster manager. Local mode uses the driver's libraries.
 
-    `python_archive` is an optional packed Python environment for YARN. It accepts
-    a local path or a URI, optionally ending in `#alias`. Workers use
+    `python_archive` is an optional packed Python environment for YARN and
+    Kubernetes. It accepts a local path or a URI, optionally ending in `#alias`. Workers use
     `./alias/bin/python` unless `spark.pyspark.python` is supplied. `wheel_path`
     ships a pure-Python HypEx wheel, with dependencies installed in the selected
     environment. Install the same wheel in the notebook environment beforehand.
@@ -179,15 +180,20 @@ def start_scala_matching(
     master = str(options.get("spark.master") or os.environ.get("MASTER", "local[*]"))
     options["spark.master"] = master
     is_local = master == "local" or master.startswith("local[")
+    is_yarn = master == "yarn"
+    is_kubernetes = master.startswith("k8s://")
+    archive_key = "spark.yarn.dist.archives" if is_yarn else "spark.archives"
+    has_executor_libraries = executor_library_path or options.get(
+        "spark.executor.extraLibraryPath"
+    )
     if (
-        master != "yarn"
+        not is_yarn
         and not is_local
-        and not (
-            executor_library_path or options.get("spark.executor.extraLibraryPath")
-        )
+        and not is_kubernetes
+        and not has_executor_libraries
     ):
         raise ValueError("Set executor_library_path for this Spark cluster manager.")
-    if python_archive is not None and master != "yarn":
+    if python_archive is not None and not (is_yarn or is_kubernetes):
         raise ValueError(
             "For this cluster manager, set Python archives in spark_options."
         )
@@ -241,7 +247,7 @@ def start_scala_matching(
             )
         if "://" not in source:
             source = Path(source).expanduser().resolve(strict=True).as_uri()
-        _add_option(options, "spark.yarn.dist.archives", f"{source}#{alias}")
+        _add_option(options, archive_key, f"{source}#{alias}")
         python_exec = options.get("spark.pyspark.python") or f"./{alias}/bin/python"
     if python_exec:
         options["spark.pyspark.python"] = python_exec
@@ -249,21 +255,25 @@ def start_scala_matching(
     staging = None
     spark = None
     try:
-        ship_native = master == "yarn" and not executor_library_path
+        ship_yarn_native = is_yarn and not executor_library_path
+        ship_kubernetes_native = is_kubernetes and not has_executor_libraries
         ship_python = wheel_path is not None or bundled
-        if ship_native or ship_python:
+        if ship_yarn_native or ship_kubernetes_native or ship_python:
             staging = TemporaryDirectory(prefix="hypex-scala-")
             staged = Path(staging.name)
-            if ship_native:
+            if ship_yarn_native or ship_kubernetes_native:
                 archive = staged / f"{_NATIVE_ARCHIVE}.tar.gz"
-                executor_library_path = _pack_native(
+                archive_dir = _pack_native(
                     native, archive, package_dir if bundled_native else None
                 )
-                _add_option(
-                    options,
-                    "spark.yarn.dist.archives",
-                    f"{archive.as_uri()}#{_NATIVE_ARCHIVE}",
-                )
+                archive_uri = f"{archive.as_uri()}#{_NATIVE_ARCHIVE}"
+                _add_option(options, archive_key, archive_uri)
+                if ship_kubernetes_native:
+                    options["spark.hypex.nativeArchiveLibrary"] = (
+                        f"{archive_dir}/{library}"
+                    )
+                else:
+                    executor_library_path = f"./{archive_dir}"
             if wheel_path is not None:
                 wheel = Path(wheel_path).expanduser().resolve(strict=True)
                 wheel_name = wheel.name.lower()

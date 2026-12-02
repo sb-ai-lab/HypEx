@@ -107,7 +107,17 @@ def test_startup_requires_a_fresh_gateway(monkeypatch):
         spark_matching.start_scala_matching(jar_path="unused", native_dir="unused")
 
 
-def test_yarn_startup_uses_bundled_runtime_and_python(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("master", "archive_key", "executor_library_path"),
+    [
+        ("yarn", "spark.yarn.dist.archives", None),
+        ("k8s://https://api.example:443", "spark.archives", None),
+        ("k8s://https://api.example:443", "spark.archives", "/opt/hypex/native"),
+    ],
+)
+def test_startup_uses_bundled_runtime_and_python(
+    tmp_path, monkeypatch, master, archive_key, executor_library_path
+):
     pyspark = pytest.importorskip("pyspark")
     from pyspark import sql
 
@@ -136,20 +146,40 @@ def test_yarn_startup_uses_bundled_runtime_and_python(tmp_path, monkeypatch):
 
     class Builder:
         def config(self, *, map):
+            assert map["spark.master"] == master
             assert map["spark.jars"] == (runtime / "hypex-spark-matching.jar").as_uri()
             assert map["spark.driver.extraLibraryPath"] == str(native)
-            existing, bundled = map["spark.yarn.dist.archives"].split(",")
-            assert existing == "hdfs:///env.tar.gz#environment"
             assert map["spark.pyspark.python"] == "./environment/bin/python"
-            assert map["spark.executor.extraLibraryPath"] == (
-                "./hypex_scala_native/hypex/_spark_runtime/native"
-            )
-            archive = Path(unquote(urlsplit(bundled).path))
-            with tarfile.open(archive) as bundle:
-                assert "hypex.libs/libfaiss-hash.so" in bundle.getnames()
-                assert (
-                    "hypex/_spark_runtime/native/libhypex_faiss.so" in bundle.getnames()
-                )
+            archives = map[archive_key].split(",")
+            assert archives[:2] == [
+                "hdfs:///existing.tar.gz#existing",
+                "hdfs:///env.tar.gz#environment",
+            ]
+            if executor_library_path:
+                assert len(archives) == 2
+                assert map["spark.executor.extraLibraryPath"] == executor_library_path
+                assert "spark.hypex.nativeArchiveLibrary" not in map
+            else:
+                assert len(archives) == 3
+                uri = urlsplit(archives[2])
+                assert uri.fragment == "hypex_scala_native"
+                with tarfile.open(Path(unquote(uri.path))) as bundle:
+                    assert "hypex.libs/libfaiss-hash.so" in bundle.getnames()
+                    assert (
+                        "hypex/_spark_runtime/native/libhypex_faiss.so"
+                        in bundle.getnames()
+                    )
+                native_path = "hypex_scala_native/hypex/_spark_runtime/native"
+                if master == "yarn":
+                    assert map["spark.executor.extraLibraryPath"] == f"./{native_path}"
+                else:
+                    assert "spark.yarn.dist.archives" not in map
+                    assert "spark.executor.extraLibraryPath" not in map
+                    assert "spark.executorEnv.LD_LIBRARY_PATH" not in map
+                    assert map["spark.hypex.nativeArchiveLibrary"] in {
+                        f"{native_path}/libhypex_faiss.so",
+                        f"{native_path}/libhypex_faiss.dylib",
+                    }
             with ZipFile(map["spark.submit.pyFiles"]) as sources:
                 assert sources.namelist() == [
                     "hypex/__init__.py",
@@ -165,10 +195,11 @@ def test_yarn_startup_uses_bundled_runtime_and_python(tmp_path, monkeypatch):
         assert (
             spark_matching.start_scala_matching(
                 spark_options={
-                    "spark.master": "yarn",
-                    "spark.yarn.dist.archives": "hdfs:///env.tar.gz#environment",
-                    "spark.pyspark.python": "./environment/bin/python",
+                    "spark.master": master,
+                    archive_key: "hdfs:///existing.tar.gz#existing",
                 },
+                python_archive="hdfs:///env.tar.gz#environment",
+                executor_library_path=executor_library_path,
                 verify=True,
             )
             is session

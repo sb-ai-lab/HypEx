@@ -40,9 +40,19 @@ The adapter locates the installed assets and lets Spark distribute the JAR, nati
 
 With `verify=True`, Spark imports HypEx and FAISS in a Python worker and runs Scala routing and JNI search on two queries. You can repeat the check with `check_scala_matching(spark)`. For a standalone notebook launch, copy [spark_matching.py](../../hypex/spark_matching.py) and use `%run ./spark_matching.py` in place of the import.
 
+### Kubernetes
+
+From a notebook running classic PySpark in client mode, pass the Spark settings you already use on Kubernetes. These include the `k8s://` master, the executor image, and any networking and authentication settings required by the cluster.
+
+```python
+spark = start_scala_matching(spark_options=existing_kubernetes_options, verify=True)
+```
+
+Spark delivers the native runtime through `spark.archives`. The JNI loader resolves the library through Spark's extracted files. The notebook wheel must match the OS and CPU architecture of the executors. The executor image or existing Spark configuration supplies the Python interpreter and dependencies. When using a preinstalled native runtime, pass `executor_library_path` and make its directory available to the executor JVM through the image or Spark settings.
+
 ### Existing Python environments and overrides
 
-- **Python runtime.** The worker interpreter and dependencies come from your existing PySpark configuration. If you need to distribute those as well, create a compatible environment archive, for example with `conda-pack -n my-spark-env -o python-env.tar.gz`. Pass it as `python_archive="/path/python-env.tar.gz#environment"`. On YARN the adapter selects `./environment/bin/python` unless you supply `spark.pyspark.python`. Both environments need the same Python minor version.
+- **Python runtime.** The worker interpreter and dependencies come from your existing PySpark configuration. If you need to distribute those as well, create a compatible environment archive, for example with `conda-pack -n my-spark-env -o python-env.tar.gz`. On YARN and Kubernetes, pass it as `python_archive="/path/python-env.tar.gz#environment"`. The adapter selects `./environment/bin/python` unless you supply `spark.pyspark.python`. Both environments need the same Python minor version.
 - **Manual paths.** Pass `jar_path` and `native_dir` to use a custom build. Pass `wheel_path` to send the Python code from a specific HypEx wheel.
 - **Other distributed Spark managers.** Install the native libraries on executors, for example in their image, and pass the existing `executor_library_path`. Local mode uses the bundled libraries directly.
 
