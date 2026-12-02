@@ -1,0 +1,84 @@
+name: Scala matching wheel
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/scala-wheel.yml
+      - hypex/spark_matching.py
+      - jvm/spark-matching/**
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86-64:
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 20
+    env:
+      PYTHON: /opt/python/cp311-cp311/bin/python
+      FAISS_VERSION: "1.16.0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          dnf install -y java-17-openjdk-devel
+          "$PYTHON" -m pip install build "setuptools==75.3.4" auditwheel patchelf \
+            "pyspark==3.5.7" "faiss-cpu==$FAISS_VERSION"
+
+      - name: Build wheel for Linux x86-64
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            "https://codeload.github.com/facebookresearch/faiss/tar.gz/refs/tags/v$FAISS_VERSION" \
+            --output "$RUNNER_TEMP/faiss.tar.gz"
+          echo "4bef4f97e7e0a88c150f6c85897bdda411dd875522e7bf601ad27dfe6f55179d  $RUNNER_TEMP/faiss.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/faiss.tar.gz" -C "$RUNNER_TEMP"
+          faiss_dir=$("$PYTHON" -c 'import importlib.util; from pathlib import Path; print(Path(importlib.util.find_spec("faiss").origin).parent)')
+          openmp=("$faiss_dir"/../faiss_cpu.libs/libgomp-*.so.*)
+          export JAVA_HOME
+          JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
+          FAISS_INCLUDE_DIR="$RUNNER_TEMP/faiss-$FAISS_VERSION" \
+          FAISS_LIBRARY="$faiss_dir/libfaiss.so" \
+          FAISS_OPENMP_LIBRARY="${openmp[0]}" \
+          bash jvm/spark-matching/build-wheel.sh
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+      - name: Check the installed wheel and bundled FAISS
+        env:
+          PYARROW_IGNORE_TIMEZONE: "1"
+          SPARK_LOCAL_IP: "127.0.0.1"
+        run: |
+          set -euo pipefail
+          wheel=("$GITHUB_WORKSPACE"/dist/scala/*.whl)
+          "$PYTHON" -m pip install "${wheel[0]}[spark]"
+          cd "$RUNNER_TEMP"
+          "$PYTHON" - <<'PY'
+          from pathlib import Path
+          from subprocess import check_output
+
+          import hypex
+          from hypex.spark_matching import start_scala_matching
+
+          site_packages = Path(hypex.__file__).parent.parent
+          jni = site_packages / "hypex/_spark_runtime/native/libhypex_faiss.so"
+          dependencies = check_output(["ldd", str(jni)], text=True)
+          assert "not found" not in dependencies, dependencies
+          assert "hypex.libs" in dependencies, dependencies
+          spark = start_scala_matching(
+              spark_options={"spark.master": "local[2]", "spark.ui.enabled": False},
+              verify=True,
+          )
+          spark.stop()
+          PY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hypex-scala-linux-x86-64
+          path: dist/scala/*.whl
+          if-no-files-found: error

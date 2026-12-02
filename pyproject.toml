@@ -132,7 +132,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 "*" = ["README.md"]
-"hypex" = ["py.typed"]
+"hypex" = ["py.typed", "_spark_runtime/*.jar", "_spark_runtime/*.txt", "_spark_runtime/native/*"]
 
 [tool.ruff]
 line-length = 88
