@@ -4,7 +4,7 @@ The optional Scala engine runs donor and query routing and bucket-pair search on
 
 ## Build
 
-The [Scala matching wheel workflow](../../.github/workflows/scala-wheel.yml) targets Linux x86-64 with glibc 2.28 or newer. It runs on Scala matching pull requests and can also be launched manually in GitHub Actions. Download the `hypex-scala-linux-x86-64` artifact after the build. The workflow compiles against Spark 3.5.7 and Scala 2.12 and checks the installed wheel with local Spark.
+The [Scala matching wheel workflow](../../.github/workflows/scala-wheel.yml) targets Linux x86-64 with glibc 2.28 or newer. Push to the `dev/scala_matching` branch to build a test wheel directly from that branch. The workflow also runs on Scala matching pull requests and supports manual dispatch once it is available on the default branch. Download the `hypex-scala-linux-x86-64` artifact after the build. The workflow compiles against Spark 3.5.7 and Scala 2.12 and checks the installed wheel with local Spark.
 
 Use JDK 11 or 17 and the jars from the target Spark distribution, including the Scala compiler and its matching library. The FAISS headers and shared library must come from the same FAISS release and build. Build on the target OS and CPU architecture.
 

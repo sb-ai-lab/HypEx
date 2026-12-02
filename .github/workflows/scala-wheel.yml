@@ -1,6 +1,9 @@
 name: Scala matching wheel
 
 on:
+  push:
+    branches:
+      - dev/scala_matching
   workflow_dispatch:
   pull_request:
     paths:
