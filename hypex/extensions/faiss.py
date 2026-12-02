@@ -27,7 +27,9 @@ from .._spark import (
     LongType,
     StructField,
     StructType,
+    Summarizer,
     VectorAssembler,
+    array_to_vector,
     spark,
 )
 from ..config import MatchingConfig
@@ -989,7 +991,31 @@ class SparkFaissExtension(FaissExtension):
             if model_name == "k-means"
             else model.subcluster_centers_
         )
-        centroids = centroids.astype(np.float32)
+        self._set_prefit_centroids(centroids)
+        self._clustering_model = model
+
+    def _prefit_spark_kmeans(self, data: spark.DataFrame) -> None:
+        from pyspark.ml.clustering import KMeans
+
+        if not self._data_size:
+            raise ValueError("Cannot train Spark KMeans without donors.")
+        vectors = data.select(array_to_vector(F.col("_features")).alias("_features"))
+        if self.k <= 1:
+            # Spark KMeans requires at least two centers. A single center is the mean.
+            center = vectors.select(Summarizer.mean(F.col("_features"))).first()[0]
+            self._set_prefit_centroids([center.toArray()])
+            self._clustering_model = None
+            return
+
+        # The row solver supports fewer distinct centers than the requested k.
+        model = KMeans(
+            featuresCol="_features", k=self.k, seed=self.seed, solver="row"
+        ).fit(vectors)
+        self._set_prefit_centroids(model.clusterCenters())
+        self._clustering_model = model
+
+    def _set_prefit_centroids(self, centers: np.ndarray | list[np.ndarray]) -> None:
+        centroids = np.array(centers, dtype=np.float32, order="C")
         index_shape = centroids.shape[1]
         nlist = len(centroids)
 
@@ -1000,8 +1026,6 @@ class SparkFaissExtension(FaissExtension):
         self.index.nprobe = min(self._nprobe, nlist)
 
         self._centroids = centroids
-
-        self._clustering_model = model
 
     def _store_control_clusters(self, clustered: spark.DataFrame) -> None:
         self._clustered_control = clustered.persist(MatchingConfig.FAISS_PERSIST_POLITIC)
@@ -1192,6 +1216,10 @@ class SparkFaissExtension(FaissExtension):
     def _fit_scala(
         self, vectorized_data: spark.DataFrame, model_name: str | None
     ) -> None:
+        backend = MatchingConfig.FAISS_SCALA_KMEANS_BACKEND
+        if backend not in ("sklearn", "spark.ml"):
+            raise ValueError(f"Unknown FAISS_SCALA_KMEANS_BACKEND: {backend!r}.")
+
         matching = SparkShuffleMatching(
             vectorized_data.sparkSession,
             MatchingConfig.FAISS_CHUNK_SIZE,
@@ -1201,7 +1229,10 @@ class SparkFaissExtension(FaissExtension):
         try:
             data = vectorized_data.select("index", "_features")
             self._prepare_fit(data)
-            self._prefit(data, model_name)
+            if backend == "spark.ml" and model_name == "k-means":
+                self._prefit_spark_kmeans(data)
+            else:
+                self._prefit(data, model_name)
             matching.set_centroids(self._centroids)
             self._store_control_clusters(matching.route_donors(data))
         except Exception:

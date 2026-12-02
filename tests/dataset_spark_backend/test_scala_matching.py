@@ -74,7 +74,17 @@ def test_scala_routes_and_searches_same_neighbors(spark_session):
         scala.close()
 
 
-def test_scala_predict_keeps_the_fitted_mode(spark_session, monkeypatch):
+@pytest.mark.parametrize(
+    ("trainer", "extra_donors", "expected_centers"),
+    [
+        ("sklearn", [], 1),
+        ("spark.ml", [], 1),
+        ("spark.ml", [float(i) for i in range(20, 36)], 2),
+    ],
+)
+def test_scala_predict_keeps_the_fitted_mode(
+    spark_session, monkeypatch, trainer, extra_donors, expected_centers
+):
     def dataset(values):
         frame = spark_session.createDataFrame(
             list(enumerate(values)), "row_id long, x double"
@@ -86,12 +96,15 @@ def test_scala_predict_keeps_the_fitted_mode(spark_session, monkeypatch):
             session=spark_session,
         )
 
-    control = dataset([0.0, 1.0, 4.0, 8.0])
+    control = dataset([0.0, 1.0, 4.0, 8.0, *extra_donors])
     queries = dataset([1.1, 7.9])
 
     monkeypatch.setattr(MatchingConfig, "FAISS_FIT_MODE", "scala")
+    monkeypatch.setattr(MatchingConfig, "FAISS_SCALA_KMEANS_BACKEND", trainer)
     with SparkFaissExtension() as extension:
         extension.calc(control, mode="fit")
+        assert extension._centroids.shape == (expected_centers, 1)
+        assert extension._centroids.dtype == np.float32
         monkeypatch.setattr(MatchingConfig, "FAISS_FIT_MODE", "full")
         matches = extension.calc(control, queries, mode="predict")
         assert matches.raw_data.to_pandas().sort_index().iloc[:, 0].tolist() == [1, 3]

@@ -145,6 +145,9 @@ class MatchingConfig:
 
             Defaults to ``"shuffle"``.
 
+        FAISS_SCALA_KMEANS_BACKEND (Literal["sklearn", "spark.ml"]): Trainer
+            for k-means centroids in Scala matching. Defaults to ``"sklearn"``.
+
         CACHING_INDEX_MAX_SIZE (int): Maximum number of serialized FAISS
             partition indexes that can be simultaneously held in the
             per-executor LRU cache (``CachingIndex``) during the
@@ -192,6 +195,7 @@ class MatchingConfig:
     FAISS_FIT_MODE: ClassVar[
         Literal["sample", "cluster", "full", "shuffle", "scala"]
     ] = "shuffle"
+    FAISS_SCALA_KMEANS_BACKEND: ClassVar[Literal["sklearn", "spark.ml"]] = "sklearn"
     FAISS_JVM_THREADS: ClassVar[int] = 1
     CACHING_INDEX_MAX_SIZE: ClassVar[int] = 5
     FAISS_N_PROBES: int = 8
