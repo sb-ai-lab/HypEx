@@ -39,6 +39,7 @@ from ..utils.errors import AbstractMethodError
 from ..utils.index_utils import CachingIndex, FaissIndexStorage
 from ..utils.logger import logger
 from ..utils.registry import backend_factory
+from ._spark_checkpoint import checkpoint_spark_frame
 from ._spark_matching import SparkShuffleMatching
 from .abstract import MLExtension
 
@@ -1292,26 +1293,31 @@ class SparkFaissExtension(FaissExtension):
 
     def _persist_and_finalize(
         self,
-        result: Dataset,
+        result: spark.DataFrame,
         broadcasts_to_destroy: list[Broadcast],
     ) -> Dataset:
         """Materialize and truncate the search lineage before freeing broadcasts."""
         try:
-            result = result.set_index("index")
-            result.index.name = None
-            return result.checkpoint(eager=True)
+            # Write only the query key and neighbor IDs. Wrapping first would
+            # add the pandas-on-Spark natural order to the checkpoint.
+            checkpointed = checkpoint_spark_frame(result)
         finally:
             for bc in broadcasts_to_destroy:
                 try:
                     bc.destroy(blocking=True)
                 except Exception:
                     pass  # ignore if broadcast is already cleaned
+        matches = self.result_to_dataset(
+            checkpointed.pandas_api(index_col="index"), roles={}, small=False
+        )
+        matches.index.name = None
+        return matches
 
     # Predict in "shuffle" mode
 
     def _predict_shuffle(
         self, test_data: spark.DataFrame
-    ) -> tuple[Dataset, list[Broadcast]]:
+    ) -> tuple[spark.DataFrame, list[Broadcast]]:
         """
         Perform prediction using shuffle mode.
 
@@ -1319,7 +1325,7 @@ class SparkFaissExtension(FaissExtension):
             test_data (spark.DataFrame): Input DataFrame with query vectors.
 
         Returns:
-            tuple: (result Dataset, list of Broadcast variables to clean up)
+            tuple: (result Spark DataFrame, list of Broadcast variables to clean up)
         """
         data = test_data.select("index", "_features")
         clustered = self._route_queries_python(data, self._cluster_probe_count())
@@ -1330,7 +1336,7 @@ class SparkFaissExtension(FaissExtension):
 
     def _predict_scala(
         self, test_data: spark.DataFrame
-    ) -> tuple[Dataset, list[Broadcast]]:
+    ) -> tuple[spark.DataFrame, list[Broadcast]]:
         data = test_data.select("index", "_features")
         matching = self._scala_matching
         clustered = matching.route_queries(data, self._cluster_probe_count())
@@ -1510,7 +1516,7 @@ class SparkFaissExtension(FaissExtension):
 
         return neighbors_pairs, bc_n_neighbors
 
-    def _aggregate_neighbors(self, neighbors_pairs: spark.DataFrame) -> Dataset:
+    def _aggregate_neighbors(self, neighbors_pairs: spark.DataFrame) -> spark.DataFrame:
         """
         Aggregate neighbor pairs into final result format.
 
@@ -1519,7 +1525,7 @@ class SparkFaissExtension(FaissExtension):
                 pairs with distance and ID information.
 
         Returns:
-            Dataset: Aggregated result dataset with neighbor indices.
+            Spark DataFrame: Query keys and aggregated neighbor IDs.
         """
         if self.n_neighbors == 1:
             result_df = (
@@ -1548,13 +1554,13 @@ class SparkFaissExtension(FaissExtension):
                 )
             )
 
-        return self.result_to_dataset(result=result_df, roles={}, small=False)
+        return result_df
 
     # Predict in other modes
 
     def _predict_transmission(
         self, test_data: spark.DataFrame
-    ) -> tuple[Dataset, list[Broadcast]]:
+    ) -> tuple[spark.DataFrame, list[Broadcast]]:
         """
         Perform prediction using transmission mode (standard distributed search).
 
@@ -1562,7 +1568,7 @@ class SparkFaissExtension(FaissExtension):
             test_data (spark.DataFrame): Input DataFrame with query vectors.
 
         Returns:
-            tuple: (result Dataset, list of Broadcast variables to clean up)
+            tuple: (result Spark DataFrame, list of Broadcast variables to clean up)
         """
         session = test_data.sparkSession
         index_references = self.storage.collect_and_register(self._sharded_rdd)
@@ -1591,9 +1597,7 @@ class SparkFaissExtension(FaissExtension):
             ]
         )
 
-        result = self.result_to_dataset(result=result_df, roles={}, small=False)
-
-        return result, list(broadcasts.values())
+        return result_df, list(broadcasts.values())
 
     def _create_predict_broadcasts(
         self,
