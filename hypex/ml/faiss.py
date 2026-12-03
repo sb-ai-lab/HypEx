@@ -298,41 +298,31 @@ class FaissNearestNeighbors(MLExecutor):
             test_pairs=self.test_pairs,
             mahalanobis=mahalanobis,
         )
-        nans = 0
-
-        for result in compare_result.values():
-            nans += sum(result.count_nulls().values())
+        nans = sum(
+            sum(result.count_nulls().values()) for result in compare_result.values()
+        )
         if nans > 0:
             warn(
                 f"Faiss returned {nans} nans, which cannot be matched. Check if the data is suitable for the test.",
                 UserWarning,
             )
+            raise PairsNotFoundError
+
         matched_indexes: Dataset = Dataset.create_empty(
             backend=data.ds.backend_type, session=data.ds.session
         )
-        for res_k, res_v in compare_result.items():
-            # res_v has index similar to group data
-            # `limit` may be removed
-            t_index_field: Dataset = res_v
-
-            # TODO: Similar comment as abobe: find more elegant solution
-            n_nans = sum(t_index_field.count_nulls().values())
-            # n_nans = sum(t_index_field.isna().nunique().values()) - len(t_index_field.columns)
-
-            if n_nans:
-                raise PairsNotFoundError
-            t_index_field = t_index_field.rename(
-                {col: f"indexes_{i}" for i, col in enumerate(t_index_field.columns)}
+        for matches in compare_result.values():
+            t_index_field = matches.rename(
+                {col: f"indexes_{i}" for i, col in enumerate(matches.columns)}
             )
             t_index_field.roles = {
                 col: AdditionalMatchingRole() for col in t_index_field.columns
             }
             matched_indexes = matched_indexes.append(t_index_field)
-        # matched_indexes.checkpoint(eager=True)
-        if len(matched_indexes) < len(data.ds) and not self.two_sides:
+        if len(matched_indexes) < len(data.ds):
+            if self.two_sides:
+                raise PairsNotFoundError
             matched_indexes = matched_indexes.reindex(data.ds.index, fill_value=-1)
-        elif len(matched_indexes) < len(data.ds) and self.two_sides:
-            raise PairsNotFoundError
         result = self._set_value(data, matched_indexes, key="matched")
         result.ds.checkpoint(eager=True)
         # unpersist `control` and `test` indexes as they are

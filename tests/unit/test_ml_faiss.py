@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -361,7 +363,7 @@ def test_pairs_not_found_error_is_exception() -> None:
 # ---------------------------------------------------------------------------
 @pytest.mark.filterwarnings("ignore::FutureWarning", "ignore::UserWarning")
 def test_execute_nan_matches_raise_pairs_not_found(monkeypatch) -> None:
-    """The warning loop only counts NaNs; the later per-group check must still raise."""
+    """Missing matches must be counted once, reported and rejected."""
     df, data = _experiment()
     executor = FaissNearestNeighbors(grouping_role=TreatmentRole())
     n_test = int((df.t == 1).sum())
@@ -374,8 +376,11 @@ def test_execute_nan_matches_raise_pairs_not_found(monkeypatch) -> None:
         backend=BackendsEnum.pandas,
     )
     monkeypatch.setattr(executor, "calc", lambda **kwargs: {"test": nan_matches})
+    count_nulls = Mock(wraps=nan_matches.count_nulls)
+    monkeypatch.setattr(nan_matches, "count_nulls", count_nulls)
     with pytest.warns(UserWarning, match="nans"), pytest.raises(PairsNotFoundError):
         executor.execute(data)
+    count_nulls.assert_called_once_with()
 
 
 # ---------------------------------------------------------------------------

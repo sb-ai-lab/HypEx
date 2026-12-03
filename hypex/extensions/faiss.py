@@ -1281,48 +1281,31 @@ class SparkFaissExtension(FaissExtension):
     def _predict(
         self,
         test_data: spark.DataFrame,
-        storage_level: Literal["MEMORY_ONLY", "MEMORY_AND_DISK", "DISK_ONLY"] | None,
         fit_mode: str,
     ) -> Dataset:
         """Search with the fitted mode and materialize the matched indices."""
-        storage_level = storage_level or "MEMORY_AND_DISK"
-
         handler = self._MODE_DISPATCH[fit_mode][1]
         result, broadcasts = getattr(self, handler)(test_data)
-        return self._persist_and_finalize(result, storage_level, broadcasts)
+        return self._persist_and_finalize(result, broadcasts)
 
     # Predict finalizer
 
     def _persist_and_finalize(
         self,
         result: Dataset,
-        storage_level: str,
-        broadcasts_to_destroy: list[Broadcast] | None = None,
+        broadcasts_to_destroy: list[Broadcast],
     ) -> Dataset:
-        """
-        Persist the result dataset and clean up broadcast variables.
-
-        Args:
-            result (Dataset): The result dataset to persist.
-            storage_level (str): Storage level for persisting the result.
-            broadcasts_to_destroy (list[Broadcast] | None): List of broadcast
-                variables to destroy after persisting. Defaults to None.
-
-        Returns:
-            Dataset: The persisted result dataset.
-        """
-        result = result.set_index("index")
-        result.index.name = None
-        result.persist(storage_level=storage_level, action="count")
-        result.checkpoint(eager=True)
-
-        if broadcasts_to_destroy:
+        """Materialize and truncate the search lineage before freeing broadcasts."""
+        try:
+            result = result.set_index("index")
+            result.index.name = None
+            return result.checkpoint(eager=True)
+        finally:
             for bc in broadcasts_to_destroy:
                 try:
                     bc.destroy(blocking=True)
                 except Exception:
                     pass  # ignore if broadcast is already cleaned
-        return result
 
     # Predict in "shuffle" mode
 
@@ -1699,7 +1682,7 @@ class SparkFaissExtension(FaissExtension):
             ).raw_data.to_spark(index_col="index")
             vectorized_test = self._vectorize_data(test_operating_data, fit_mode)
 
-            return self._predict(vectorized_test, data.get_storage_level(), fit_mode)
+            return self._predict(vectorized_test, fit_mode)
 
         return self
 

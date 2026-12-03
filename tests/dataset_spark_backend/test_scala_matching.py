@@ -107,4 +107,4 @@ def test_scala_predict_keeps_the_fitted_mode(
         assert extension._centroids.dtype == np.float32
         monkeypatch.setattr(MatchingConfig, "FAISS_FIT_MODE", "full")
         matches = extension.calc(control, queries, mode="predict")
-        assert matches.raw_data.to_pandas().sort_index().iloc[:, 0].tolist() == [1, 3]
+    assert matches.raw_data.to_pandas().sort_index().iloc[:, 0].tolist() == [1, 3]
