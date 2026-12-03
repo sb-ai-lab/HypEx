@@ -24,6 +24,7 @@ from ..dataset.backends import PandasDataset, SparkDataset
 from ..utils import Adapter
 from ..utils.logger import logger
 from ..utils.registry import backend_factory
+from ._spark_checkpoint import checkpoint_spark_frame
 from .abstract import Extension
 
 
@@ -421,7 +422,6 @@ class SparkBisaExtesion(BiasExtension):
         data: Dataset,
         neighbors_cols: list[str] | str,
         numeric_cols: list[str] | str,
-        storage_level: str | None = None,
     ) -> SparkDF:
         """Prepare matched features for bias estimation using PySpark.
 
@@ -439,19 +439,12 @@ class SparkBisaExtesion(BiasExtension):
         """
         neighbors_cols = Adapter.to_list(neighbors_cols)
         numeric_cols = Adapter.to_list(numeric_cols)
-        storage_level = storage_level or "MEMORY_AND_DISK"
 
         t_data: SparkDF = data[numeric_cols].raw_data.to_spark(index_col="index")
         indexes: SparkDF = data[neighbors_cols].raw_data.to_spark(index_col="index")
         working_columns = [col for col in indexes.columns if col != "index"]
 
-        t_data.persist(SparkBisaExtesion.STORAGE_DICT[storage_level])
-        indexes.persist(SparkBisaExtesion.STORAGE_DICT[storage_level])
-
-        t_data.count()
-        indexes.count()
-
-        matched_data = (
+        return (
             indexes.select(
                 F.col("index").alias("initial_index"),
                 F.explode(F.array(*working_columns).alias("list_indexes")).alias(
@@ -469,21 +462,6 @@ class SparkBisaExtesion(BiasExtension):
             )
         )
 
-        matched_data.persist(SparkBisaExtesion.STORAGE_DICT[storage_level])
-        matched_data.count()
-
-        sc = matched_data.sparkSession.sparkContext
-        chekpoint_dir = sc.getCheckpointDir()
-        if chekpoint_dir is None:
-            matched_data.localCheckpoint(eager=True)
-        else:
-            matched_data.checkpoint(eager=True)
-
-        t_data.unpersist()
-        indexes.unpersist()
-
-        return matched_data
-
     @classmethod
     def prepare_data(cls, data: Dataset) -> tuple[Dataset]:
         """Public wrapper for data preparation, returning Dataset objects.
@@ -498,15 +476,18 @@ class SparkBisaExtesion(BiasExtension):
         matched_data = cls._prepare_data(
             data=data, neighbors_cols=neighbors_cols, numeric_cols=numeric_cols
         )
-        matched_data = cls.result_to_dataset(matched_data, roles={}, small=False)
-        matched_data = matched_data.set_index("initial_index")
-        matched_data.index.name = None
+        matched = cls.result_to_dataset(
+            checkpoint_spark_frame(matched_data).pandas_api(index_col="initial_index"),
+            roles={},
+            small=False,
+        )
+        matched.index.name = None
 
         indexes = data[neighbors_cols]
 
-        return indexes, matched_data
+        return indexes, matched
 
-    def _calc_coefs(self, data: SparkDF) -> np.ndarray:
+    def _calc_coefs(self, data: SparkDF, groups: tuple) -> np.ndarray:
         """Distributed linear regression coefficient estimation using MLlib.
 
         Fits a separate Spark LinearRegression model for each group. Data is
@@ -514,13 +495,11 @@ class SparkBisaExtesion(BiasExtension):
 
         Args:
             data: SparkDF containing matched features and targets.
+            groups: Group values in the order used to compute bias.
 
         Returns:
             A numpy array of shape (2, n_features) with coefficients for both groups.
         """
-        group_1, group_2, *_ = sorted(
-            map(lambda row: row[0], data.select(self.group_field).distinct().collect())
-        )
         features = [col + "_matched" for col in self.features]
         assembler = VectorAssembler(inputCols=features, outputCol="_features")
         lr = LinearRegression(
@@ -530,25 +509,23 @@ class SparkBisaExtesion(BiasExtension):
         )
         data = data.repartition(F.col(self.group_field))
 
-        fit_data_1 = data.filter(F.col(self.group_field) == group_1)
-        fit_data_1 = assembler.transform(fit_data_1)
-        fit_data_1.persist()
-        model_1 = lr.fit(fit_data_1)
-        fit_data_1.unpersist()
-
-        fit_data_2 = data.filter(F.col(self.group_field) == group_2)
-        fit_data_2 = assembler.transform(fit_data_2)
-        fit_data_2.persist()
-        model_2 = lr.fit(fit_data_2)
-        fit_data_2.unpersist()
-
-        weights_1 = model_1.coefficients.toArray()
-        weights_2 = model_2.coefficients.toArray()
-
-        return np.array([[*weights_1], [*weights_2]])
+        weights = []
+        for group in groups:
+            fit_data = assembler.transform(
+                data.filter(F.col(self.group_field) == group)
+            ).persist()
+            try:
+                weights.append(lr.fit(fit_data).coefficients.toArray())
+            finally:
+                fit_data.unpersist()
+        return np.array(weights)
 
     def _calc_bias(
-        self, data: SparkDF, coefficients_1: np.ndarray, coefficients_2: np.ndarray
+        self,
+        data: SparkDF,
+        coefficients_1: np.ndarray,
+        coefficients_2: np.ndarray,
+        groups: tuple,
     ) -> SparkDF:
         """Compute bias adjustments using Spark SQL expressions.
 
@@ -559,13 +536,12 @@ class SparkBisaExtesion(BiasExtension):
             data: SparkDF with original and matched features.
             coefficients_1: Coefficients for the control group.
             coefficients_2: Coefficients for the treatment group.
+            groups: Group values in coefficient order.
 
         Returns:
             A SparkDF containing 'index', 'bias', and 'matched_target' columns.
         """
-        group_1, group_2, *_ = sorted(
-            map(lambda row: row[0], data.select(self.group_field).distinct().collect())
-        )
+        group_1, group_2 = groups
         initial_data = data.withColumn(
             "bias",
             F.when(
@@ -607,7 +583,7 @@ class SparkBisaExtesion(BiasExtension):
             **kwargs: Additional arguments (ignored).
 
         Returns:
-            A persisted Dataset containing the 'bias' and 'matched_target' columns.
+            A checkpointed Dataset containing the 'bias' and 'matched_target' columns.
         """
         storage_level = data.get_storage_level() or "MEMORY_AND_DISK"
         self._set_columns(data)
@@ -621,27 +597,29 @@ class SparkBisaExtesion(BiasExtension):
         matched_data = self._prepare_data(
             data=data, neighbors_cols=neighbors_cols, numeric_cols=numeric_cols
         )
-        # matched_data.persist(self.STORAGE_DICT[storage_level])
-        # matched_data.count()
-
         initial_data: SparkDF = data[
             [*numeric_cols, self.group_field]
         ].raw_data.to_spark(index_col="initial_index")
-        initial_data = initial_data.join(matched_data, on="initial_index")
-        initial_data.persist(self.STORAGE_DICT[storage_level])
-        initial_data.count()
+        initial_data = initial_data.join(matched_data, on="initial_index").persist(
+            self.STORAGE_DICT[storage_level]
+        )
+        try:
+            # This scan also fills the cache used by both fits and the final projection.
+            group_1, group_2, *_ = sorted(
+                row[0]
+                for row in initial_data.select(self.group_field).distinct().collect()
+            )
+            groups = (group_1, group_2)
+            coefficients_1, coefficients_2 = self._calc_coefs(initial_data, groups)
+            final_data = self._calc_bias(
+                initial_data, coefficients_1, coefficients_2, groups
+            )
+            final_data = checkpoint_spark_frame(final_data)
+        finally:
+            initial_data.unpersist()
 
-        coefficients_1, coefficients_2 = self._calc_coefs(initial_data)
-        final_data = self._calc_bias(initial_data, coefficients_1, coefficients_2)
-        final_dataset: Dataset = self.result_to_dataset(
-            final_data, {}, small=False
-        ).set_index("index")
+        final_dataset = self.result_to_dataset(
+            final_data.pandas_api(index_col="index"), roles={}, small=False
+        )
         final_dataset.index.name = None
-
-        final_dataset.persist(storage_level)
-        final_dataset.checkpoint(eager=True)
-
-        initial_data.unpersist()
-        matched_data.unpersist()
-
         return final_dataset
