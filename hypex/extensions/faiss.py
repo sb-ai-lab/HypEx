@@ -759,8 +759,8 @@ class SparkFaissExtension(FaissExtension):
         self._clustered_test: spark.DataFrame | None = None
         self._centroids: np.ndarray | None = None
         self._scala_matching: SparkShuffleMatching | None = None
-        self._control_clusters_dict: dict[int, int] = {}
-        self._test_clusters_dict: dict[int, int] = {}
+        self._donor_counts: dict[int, int] = {}
+        self._query_counts: dict[int, int] = {}
 
     @property
     def _fitted(self) -> bool:
@@ -1029,12 +1029,10 @@ class SparkFaissExtension(FaissExtension):
         self._centroids = centroids
 
     def _store_control_clusters(self, clustered: spark.DataFrame) -> None:
+        """Cache routed donors and retain their raw counts by centroid."""
         self._clustered_control = clustered.persist(MatchingConfig.FAISS_PERSIST_POLITIC)
         clusters_info = self._clustered_control.groupBy("_cluster").count().collect()
-        self._control_clusters_dict = {
-            c["_cluster"]: max(math.ceil(c["count"] / MatchingConfig.BUCKET_SIZE), 1)
-            for c in clusters_info
-        }
+        self._donor_counts = {row["_cluster"]: row["count"] for row in clusters_info}
 
     def _route_donors_python(self, data: spark.DataFrame) -> spark.DataFrame:
         bc_clusters = data.sparkSession.sparkContext.broadcast(self._centroids)
@@ -1337,35 +1335,55 @@ class SparkFaissExtension(FaissExtension):
     def _predict_scala(
         self, test_data: spark.DataFrame
     ) -> tuple[spark.DataFrame, list[Broadcast]]:
+        """Route queries, plan bucket pairs, and aggregate the Scala search results.
+
+        Reuse the routed donor and query counts for planning on the driver.
+        The caller materializes the final neighbor table.
+        """
         data = test_data.select("index", "_features")
         matching = self._scala_matching
         clustered = matching.route_queries(data, self._cluster_probe_count())
         self._store_test_clusters(clustered)
-        control, test = self._build_shuffled_frames(test_data.sparkSession)
+        buckets = matching.plan_buckets(
+            self._donor_counts, self._query_counts, self.n_neighbors
+        )
+        control, test = self._build_shuffled_frames(test_data.sparkSession, buckets)
         neighbors_pairs = matching.search_pairs(control, test, self.n_neighbors)
         return self._aggregate_neighbors(neighbors_pairs), []
 
     def _build_shuffled_frames(
         self,
         session: spark.SparkSession,
+        buckets: dict[int, tuple[int, int]] | None = None,
     ) -> tuple[spark.DataFrame, spark.DataFrame]:
         """
         Build shuffled control and test DataFrames for cluster pair matching.
 
-        Creates DataFrames where each row is assigned to multiple bucket
-        combinations to ensure comprehensive cluster pair comparisons.
+        Hash each row into a bucket on its own side, then replicate it across
+        all buckets on the opposite side. Every query can then be compared
+        with every donor assigned to that centroid.
 
         Args:
             session (spark.SparkSession): Active Spark session.
+            buckets: Per-centroid `(donor_buckets, query_buckets)` counts.
+                If omitted, derive both counts from `MatchingConfig.BUCKET_SIZE`.
 
         Returns:
             tuple: (control DataFrame, test DataFrame) with bucket assignments.
         """
+        if buckets is None:
+            size = MatchingConfig.BUCKET_SIZE
+            buckets = {
+                cluster: (
+                    max(1, math.ceil(donors / size)),
+                    max(1, math.ceil(self._query_counts.get(cluster, 0) / size)),
+                )
+                for cluster, donors in self._donor_counts.items()
+            }
         clusters_frame = F.broadcast(
-            self._create_clusters_frame(
-                self._test_clusters_dict,
-                self._control_clusters_dict,
-                session,
+            session.createDataFrame(
+                [(cluster, *counts) for cluster, counts in sorted(buckets.items())],
+                "_cluster long, c_buckets long, t_buckets long",
             )
         )
         control = (
@@ -1395,36 +1413,12 @@ class SparkFaissExtension(FaissExtension):
 
         return control, test
 
-    @staticmethod
-    def _create_clusters_frame(
-        test_dict: dict,
-        control_dict: dict,
-        session: spark.SparkSession,
-    ) -> spark.DataFrame:
-        """
-        Create a DataFrame mapping cluster IDs to bucket counts.
-
-        Args:
-            test_dict (dict): Mapping of cluster IDs to test bucket counts.
-            control_dict (dict): Mapping of cluster IDs to control bucket counts.
-            session (spark.SparkSession): Active Spark session.
-
-        Returns:
-            spark.DataFrame: DataFrame with columns ``_cluster``, ``c_buckets``,
-                ``t_buckets``.
-        """
-        columns = ["_cluster", "c_buckets", "t_buckets"]
-        rows = [
-            (cluster, c_bucket, test_dict.get(cluster, 1))
-            for cluster, c_bucket in sorted(control_dict.items())
-        ]
-        return session.createDataFrame(rows, columns)
-
     def _cluster_probe_count(self) -> int:
         probes = MatchingConfig.FAISS_N_PROBES
         return min(probes if probes > 0 else self.n_neighbors, len(self._centroids))
 
     def _store_test_clusters(self, clustered: spark.DataFrame) -> None:
+        """Cache routed queries and count every probe assignment by centroid."""
         if self._clustered_test is not None:
             self._clustered_test.unpersist(blocking=True)
         self._clustered_test = clustered.persist(MatchingConfig.FAISS_PERSIST_POLITIC)
@@ -1434,10 +1428,7 @@ class SparkFaissExtension(FaissExtension):
             .count()
             .collect()
         )
-        self._test_clusters_dict = {
-            t["_cluster"]: max(math.ceil(t["count"] / MatchingConfig.BUCKET_SIZE), 1)
-            for t in test_info
-        }
+        self._query_counts = {row["_cluster"]: row["count"] for row in test_info}
 
     def _route_queries_python(
         self, data: spark.DataFrame, probes: int

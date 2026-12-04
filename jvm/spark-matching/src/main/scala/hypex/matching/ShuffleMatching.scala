@@ -122,38 +122,49 @@ object ShuffleMatching {
     }.toDF()
   }
 
+  /**
+   * Search one donor/query bucket pair. Donors are added in batches, and the
+   * entire query bucket is submitted to FAISS in one call. The result iterator
+   * reads only JVM arrays, so the native index can close before it is consumed.
+   */
   private def searchBucket(
       donors: Iterator[BucketFeature], queries: Iterator[BucketFeature],
-      k: Int, batchSize: Int, threads: Int
+      k: Int, donorBatchSize: Int, threads: Int
   ): Iterator[Neighbor] = {
     if (!donors.hasNext || !queries.hasNext) return Iterator.empty
     val donorRows = donors.buffered
     val dimension = donorRows.head._features.size
     val index = new FlatIndex(dimension, threads)
-    val ids = Array.newBuilder[Long]
-    var count = 0
-    donorRows.map(_.feature).grouped(batchSize).foreach { batch =>
-      index.add(pack(batch, dimension), batch.size)
-      batch.foreach(row => ids += row.index)
-      count += batch.size
-    }
-    val donorIds = ids.result()
-    val neighbors = math.min(k, count)
-    val results = queries.map(_.feature).grouped(batchSize).flatMap { batch =>
-      val size = Math.multiplyExact(batch.size, neighbors)
+    try {
+      val ids = Array.newBuilder[Long]
+      donorRows.map(_.feature).grouped(donorBatchSize).foreach { batch =>
+        index.add(pack(batch, dimension), batch.size)
+        batch.foreach(row => ids += row.index)
+      }
+      val donorIds = ids.result()
+      val neighbors = math.min(k, donorIds.length)
+      val queryRows = queries.map(_.feature).toVector
+      val queryIds = queryRows.iterator.map(_.index).toArray
+      val size = Math.multiplyExact(queryIds.length, neighbors)
       val labels = new Array[Long](size)
       val distances = new Array[Float](size)
-      index.search(pack(batch, dimension), batch.size, neighbors, distances, labels)
-      batch.iterator.zipWithIndex.flatMap { case (row, indexInBatch) =>
-        val start = indexInBatch * neighbors
+      index.search(pack(queryRows, dimension), queryIds.length, neighbors, distances, labels)
+      queryIds.iterator.zipWithIndex.flatMap { case (queryId, queryOffset) =>
+        val start = queryOffset * neighbors
         (start until start + neighbors).iterator
           .filter(i => labels(i) >= 0)
-          .map(i => Neighbor(row.index, distances(i), donorIds(labels(i).toInt)))
+          .map(i => Neighbor(queryId, distances(i), donorIds(labels(i).toInt)))
       }
+    } finally {
+      index.close()
     }
-    closeWhenExhausted(results, index)
   }
 
+  /**
+   * Run one search per common cluster and bucket key. The batch size controls
+   * donor index construction. Each result is a candidate for the final top-k
+   * across donor buckets and probed clusters.
+   */
   def searchPairs(
       control: DataFrame, test: DataFrame, k: Int, batchSize: Int, threads: Int
   ): DataFrame = {

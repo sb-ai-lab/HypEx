@@ -85,6 +85,19 @@ def test_scala_routes_and_searches_same_neighbors(spark_session):
 def test_scala_predict_keeps_the_fitted_mode(
     spark_session, monkeypatch, trainer, extra_donors, expected_centers
 ):
+    spark_session = spark_session.newSession()
+    if trainer == "sklearn":
+        monkeypatch.setattr(MatchingConfig, "FAISS_BUCKET_WORK_LIMIT", 2)
+        build_frames = SparkFaissExtension._build_shuffled_frames
+
+        def verify_adaptive_buckets(extension, session, buckets):
+            assert buckets == {0: (2, 2)}
+            return build_frames(extension, session, buckets)
+
+        monkeypatch.setattr(
+            SparkFaissExtension, "_build_shuffled_frames", verify_adaptive_buckets
+        )
+
     def dataset(values):
         frame = spark_session.createDataFrame(
             list(enumerate(values)), "row_id long, x double"

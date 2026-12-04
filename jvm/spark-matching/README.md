@@ -58,7 +58,9 @@ Spark delivers the native runtime through `spark.archives`. The JNI loader resol
 
 For manual startup, add the JAR with `--jars`. Use `--driver-library-path` and `spark.executor.extraLibraryPath` for the directories with JNI and its dependencies. Set `MatchingConfig.FAISS_FIT_MODE = "scala"` in Python.
 
-The default mode is `shuffle`, which uses Python. The `scala` mode uses `FAISS_CHUNK_SIZE` for batch size and `FAISS_JVM_THREADS` for the number of FAISS threads per task.
+The default mode is `shuffle`, which uses Python. The `scala` mode uses `FAISS_CHUNK_SIZE` for centroid routing and donor index construction, and `FAISS_JVM_THREADS` for the number of FAISS threads per task. Each bucket pair submits all its queries in one FAISS search call.
+
+Scala matching estimates its memory budgets from the Spark session for [adaptive bucket selection](bucket-selection.md).
 
 Run the small parity and integration tests with the JAR and native library configured.
 

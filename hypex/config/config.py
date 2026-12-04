@@ -148,6 +148,23 @@ class MatchingConfig:
         FAISS_SCALA_KMEANS_BACKEND (Literal["sklearn", "spark.ml"]): Trainer
             for k-means centroids in Scala matching. Defaults to ``"sklearn"``.
 
+        FAISS_BUCKET_MEMORY_FRACTION (float): Share of each Spark heap and
+            memory overhead budget available to Scala bucket search. Defaults to 0.25.
+        FAISS_BUCKET_HEAP_MIB_PER_EXECUTOR (int | None): Optional replacement
+            for the estimated heap budget.
+        FAISS_BUCKET_NATIVE_MIB_PER_EXECUTOR (int | None): Optional replacement
+            for the estimated native-memory budget.
+        FAISS_BUCKET_TOTAL_MIB_PER_EXECUTOR (int | None): Optional combined
+            limit on the heap and native budgets.
+        FAISS_BUCKET_ROW_OVERHEAD_BYTES (int): Estimated bytes for the Scala
+            row and references in addition to its vector. Defaults to 64.
+        FAISS_BUCKET_INDEX_CAPACITY_FACTOR (int): Estimated index capacity
+            as a multiple of the vector payload. Defaults to 2.
+        FAISS_BUCKET_WORK_FACTOR (int): Multiplier for the ideal workload per
+            slot when estimating the work limit. Defaults to 2.
+        FAISS_BUCKET_WORK_LIMIT (int | None): Optional explicit upper bound
+            on comparisons in one pair of buckets.
+
         CACHING_INDEX_MAX_SIZE (int): Maximum number of serialized FAISS
             partition indexes that can be simultaneously held in the
             per-executor LRU cache (``CachingIndex``) during the
@@ -173,8 +190,8 @@ class MatchingConfig:
             search within the copartitioned framework.
             Defaults to 8.
 
-        BUCKET_SIZE (int): Maximum number of rows allowed in a single
-            co-grouped task during the ``"shuffle"`` and ``"scala"`` modes.
+        BUCKET_SIZE (int): Target number of rows in a bucket in
+            ``"shuffle"`` mode.
             When a cluster (on either the control or query side) exceeds
             this threshold, it is split into multiple salted sub-groups
             (``n_salt`` or ``n_bucket`` = ``ceil(cluster_size / BUCKET_SIZE)``),
@@ -197,6 +214,14 @@ class MatchingConfig:
     ] = "shuffle"
     FAISS_SCALA_KMEANS_BACKEND: ClassVar[Literal["sklearn", "spark.ml"]] = "sklearn"
     FAISS_JVM_THREADS: ClassVar[int] = 1
+    FAISS_BUCKET_MEMORY_FRACTION: ClassVar[float] = 0.25
+    FAISS_BUCKET_HEAP_MIB_PER_EXECUTOR: ClassVar[int | None] = None
+    FAISS_BUCKET_NATIVE_MIB_PER_EXECUTOR: ClassVar[int | None] = None
+    FAISS_BUCKET_TOTAL_MIB_PER_EXECUTOR: ClassVar[int | None] = None
+    FAISS_BUCKET_ROW_OVERHEAD_BYTES: ClassVar[int] = 64
+    FAISS_BUCKET_INDEX_CAPACITY_FACTOR: ClassVar[int] = 2
+    FAISS_BUCKET_WORK_FACTOR: ClassVar[int] = 2
+    FAISS_BUCKET_WORK_LIMIT: ClassVar[int | None] = None
     CACHING_INDEX_MAX_SIZE: ClassVar[int] = 5
     FAISS_N_PROBES: int = 8
     BUCKET_SIZE: int = 250_000
