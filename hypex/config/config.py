@@ -225,3 +225,5 @@ class MatchingConfig:
     CACHING_INDEX_MAX_SIZE: ClassVar[int] = 5
     FAISS_N_PROBES: int = 8
     BUCKET_SIZE: int = 250_000
+
+    BIAS_REG_PARAM: float = 0.0

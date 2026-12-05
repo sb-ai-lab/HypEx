@@ -26,6 +26,7 @@ from ..utils.logger import logger
 from ..utils.registry import backend_factory
 from ._spark_checkpoint import checkpoint_spark_frame
 from .abstract import Extension
+from ..config import MatchingConfig
 
 
 class BiasExtension(Extension):
@@ -501,23 +502,24 @@ class SparkBisaExtesion(BiasExtension):
             A numpy array of shape (2, n_features) with coefficients for both groups.
         """
         features = [col + "_matched" for col in self.features]
+        labels = self.target_field + "_matched"
         assembler = VectorAssembler(inputCols=features, outputCol="_features")
         lr = LinearRegression(
             featuresCol="_features",
-            labelCol=self.target_field + "_matched",
-            regParam=0.01,
+            labelCol=labels,
+            regParam=MatchingConfig.BIAS_REG_PARAM,
         )
-        data = data.repartition(F.col(self.group_field))
+        # data = data.repartition(F.col(self.group_field))
 
         weights = []
         for group in groups:
-            fit_data = assembler.transform(
-                data.filter(F.col(self.group_field) == group)
-            ).persist()
-            try:
-                weights.append(lr.fit(fit_data).coefficients.toArray())
-            finally:
-                fit_data.unpersist()
+            fit_data = (
+                data
+                .where(F.col(self.group_field) == group)
+                .select(labels, *features)
+            )
+            model = lr.fit(assembler.transform(fit_data))
+            weights.append(model.coefficients.toArray())
         return np.array(weights)
 
     def _calc_bias(
