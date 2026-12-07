@@ -12,6 +12,14 @@ from typing import Any, Literal
 from ...utils import AbstractMethodError, BackendsEnum, FromDictTypes
 
 
+def _temporary_name(base: str, reserved: set[str]) -> str:
+    name = base
+    while name in reserved:
+        name = f"_{name}"
+    reserved.add(name)
+    return name
+
+
 class DatasetBackendNavigation(ABC):
     """Abstract interface for dataset navigation and basic I/O.
 
@@ -696,6 +704,13 @@ class DatasetBackendCalc(DatasetBackendNavigation, ABC):
     @abstractmethod
     def map_index_values(self, labels: Any, columns: list[str]) -> Any:
         """Map the row index and selected columns to values from a label dataset."""
+        raise AbstractMethodError
+
+    @abstractmethod
+    def lookup_by_index(
+        self, keys: Any, column: str, source_index_column: str | None
+    ) -> Any:
+        """Look up rows by key values and index the result by the keys' index."""
         raise AbstractMethodError
 
     @abstractmethod

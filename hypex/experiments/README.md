@@ -49,13 +49,15 @@ Experiment                          run executors in order, once
 
 `OnRoleExperiment(executors, role, transformer=None, key="")`
 
-Runs its children **once per column** carrying `role`. Before each pass it sets
-`ds.tmp_roles = {field: TempTargetRole()}` (or
-`additional_fields.tmp_roles = {field: AdditionalTargetRole()}` when the column
-lives there), and clears them afterwards. Comparators detect `tmp_roles` and
-narrow themselves to that single column.
+Resolves backend implementations before scheduling its children. Resolved
+`StatsComparator` and `StatsHypothesisTesting` executors run once with all matching
+columns in `ds.tmp_roles`; other executors run once per column. Original columns use
+`TempTargetRole`, while generated columns use `AdditionalTargetRole`. All temporary
+roles are stored on `ds` and cleared in `finally` blocks, including when an executor
+fails. Comparators use these roles to select the active target columns.
 
-This is the mechanism behind "run the t-test on every target".
+This is the mechanism behind "run the t-test on every target" while preserving the
+single-pass vectorized path for aggregate Spark comparators.
 
 ### `ExperimentWithReporter(Experiment)`
 

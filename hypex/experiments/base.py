@@ -6,7 +6,6 @@ from copy import deepcopy
 from typing import Any
 
 from ..comparators.abstract import StatsComparator, StatsHypothesisTesting
-from ..comparators.comparators import StatTestMasterAbstract
 from ..dataset import (
     ABCRole,
     AdditionalTargetRole,
@@ -15,7 +14,7 @@ from ..dataset import (
     TempTargetRole,
 )
 from ..executor import Executor
-from ..utils import BackendsEnum, ExperimentDataEnum, HypExLogger, timeit
+from ..utils import ExperimentDataEnum, HypExLogger, timeit
 from ..utils.registry import backend_factory
 
 
@@ -220,18 +219,16 @@ class OnRoleExperiment(Experiment):
     ``role`` (e.g. :class:`~hypex.dataset.TargetRole`) and executes the
     pipeline for each column individually.
 
-    Executors are split into two groups for performance:
+    Resolved executors are split into two groups for performance:
 
-    * **Vector executors** (subclasses of :class:`StatsComparator`,
-      :class:`StatsHypothesisTesting`, or :class:`AdaptiveHypothesisTest`)
-      are capable of processing all target columns in a single pass. They
-      are executed once with ``tmp_roles`` set to all target columns.
-    * **Iterative executors** (everything else, e.g.
-      :class:`GroupDifference`) operate on a single column at a time and
-      are executed in a loop, once per target column.
+    * **Vector executors** (subclasses of :class:`StatsComparator` or
+      :class:`StatsHypothesisTesting`) process all target columns in a single
+      pass with ``tmp_roles`` set to all target columns.
+    * **Iterative executors** (everything else) operate on a single column at
+      a time and are executed once per target column.
 
-    This split minimizes the number of Spark jobs while preserving
-    correctness for executors that expect a single-column input.
+    This split minimizes jobs while preserving correctness for executors that
+    expect a single-column input.
     """
 
     def __init__(
@@ -259,20 +256,9 @@ class OnRoleExperiment(Experiment):
     def execute(self, data: ExperimentData) -> ExperimentData:
         """Execute the pipeline for every column matching the configured role.
 
-        This method iterates over all columns in the dataset that match the
-        roles specified in ``self.role`` (e.g., :class:`~hypex.dataset.TargetRole`).
-        To optimize performance, especially on Spark backends, executors are
-        split into two groups:
-
-        1. **Vector executors**: Subclasses of :class:`StatsComparator` or
-           :class:`StatsHypothesisTesting`. These can process all target columns
-           in a single pass by setting ``tmp_roles`` for all targets simultaneously.
-
-        2. **Iterative executors**: All other executors (including
-           :class:`AdaptiveHypothesisTest` like TTest/KSTest on Pandas backend,
-           which delegate to non-vectorized group tests). These are executed
-           in a loop, once per target column, to ensure compatibility with
-           single-column input requirements.
+        Registered executors are resolved before being classified by their
+        multi-target capability. Vector executors receive all target columns
+        simultaneously; iterative executors receive one target at a time.
 
         The method ensures that ``tmp_roles`` are correctly set and cleared
         for each execution phase to isolate column processing.
@@ -301,22 +287,13 @@ class OnRoleExperiment(Experiment):
 
         vector_executors = []
         iterative_executors = []
-        _backend = data.ds.backend_type
 
-        for ex in self.executors:
-            # StatsComparator and StatsHypothesisTesting are inherently vectorized
-            if isinstance(ex, (StatsComparator, StatsHypothesisTesting)):
-                vector_executors.append(ex)
-            # Master classes (e.g., TTest, KSTest, Chi2Test):
-            # - Spark backend resolves to vectorized Stats* implementations.
-            # - Pandas backend resolves to iterative Group* implementations.
-            elif isinstance(ex, StatTestMasterAbstract):
-                if _backend == BackendsEnum.spark:
-                    vector_executors.append(ex)
-                else:
-                    iterative_executors.append(ex)
+        for executor in self.executors:
+            resolved = self._get_executor_backend(executor, data.ds)
+            if isinstance(resolved, (StatsComparator, StatsHypothesisTesting)):
+                vector_executors.append(resolved)
             else:
-                iterative_executors.append(ex)
+                iterative_executors.append(resolved)
 
         original_executors = self.executors
         try:
@@ -324,40 +301,38 @@ class OnRoleExperiment(Experiment):
             if vector_executors:
                 tmp_roles_dict = {}
                 for field in target_fields:
-                    if field in data.ds.columns:
-                        tmp_roles_dict[field] = TempTargetRole()
-                    elif (
+                    if (
                         data.additional_fields
                         and field in data.additional_fields.columns
                     ):
                         tmp_roles_dict[field] = AdditionalTargetRole()
+                    elif field in data.ds.columns:
+                        tmp_roles_dict[field] = TempTargetRole()
 
                 if tmp_roles_dict:
                     data.ds.tmp_roles = tmp_roles_dict
                     self.executors = vector_executors
-                    data = super().execute(data)
-                    data.ds.tmp_roles = {}
+                    try:
+                        data = super().execute(data)
+                    finally:
+                        data.ds.tmp_roles = {}
 
             # Iterative executors execution (one by one)
             if iterative_executors:
                 self.executors = iterative_executors
                 for field in target_fields:
-                    if field in data.ds.columns:
-                        data.ds.tmp_roles = {field: TempTargetRole()}
-                    elif (
-                        data.additional_fields
-                        and field in data.additional_fields.columns
-                    ):
-                        data.additional_fields.tmp_roles = {
-                            field: AdditionalTargetRole()
-                        }
+                    try:
+                        if (
+                            data.additional_fields
+                            and field in data.additional_fields.columns
+                        ):
+                            data.ds.tmp_roles = {field: AdditionalTargetRole()}
+                        elif field in data.ds.columns:
+                            data.ds.tmp_roles = {field: TempTargetRole()}
 
-                    data = super().execute(data)
-
-                    data.ds.tmp_roles = {}
-                    if data.additional_fields:
-                        data.additional_fields.tmp_roles = {}
-
+                        data = super().execute(data)
+                    finally:
+                        data.ds.tmp_roles = {}
         finally:
             self.executors = original_executors
         return data

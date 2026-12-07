@@ -36,7 +36,7 @@ from ...utils import (
     ScalarType,
     SparkTypeMapper,
 )
-from .abstract import DatasetBackendCalc, DatasetBackendNavigation
+from .abstract import DatasetBackendCalc, DatasetBackendNavigation, _temporary_name
 
 
 class SparkNavigation(DatasetBackendNavigation):
@@ -1391,6 +1391,43 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
             result = converted.data
 
         return self._wrap_result(result)
+
+    def lookup_by_index(
+        self, keys: Any, column: str, source_index_column: str | None
+    ) -> Any:
+        reserved = set(self.data.columns) | set(keys.data.columns)
+        position_name = _temporary_name("__hypex_pos", reserved)
+        lookup_name = _temporary_name("__hypex_lookup", reserved)
+        source_name = source_index_column or _temporary_name(
+            "__hypex_source_lookup", reserved
+        )
+
+        keys_data = keys.data.copy()
+        keys_data = keys_data[keys_data[column].notna()]
+        keys_data.index.name = position_name
+        keys_reset = keys_data.reset_index()
+        mapping = keys_reset[[position_name, column]].rename(
+            columns={column: lookup_name}
+        )
+
+        if source_index_column is None:
+            source_data = self.data.copy()
+            source_data.index.name = source_name
+            source = source_data.reset_index()
+        else:
+            source = self.data
+        source = source[source[source_name].notna()]
+
+        matched = mapping.merge(
+            source,
+            left_on=lookup_name,
+            right_on=source_name,
+            how="inner",
+        )
+        matched = matched.set_index(position_name, drop=True)
+        matched = matched.drop(columns=[lookup_name, source_name])
+        matched.index.name = keys.data.index.name
+        return self._wrap_result(matched)
 
     def is_empty(self) -> bool:
         """Check if dataset contains no data.
