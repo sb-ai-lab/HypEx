@@ -30,7 +30,7 @@ from ...config import DatasetConfig
 from ...utils import BackendsEnum, FromDictTypes, MergeOnError, ScalarType
 from ...utils.adapter import Adapter
 from ...utils.constants import UTILITY_INDEX_COL_NAME
-from .abstract import DatasetBackendCalc, DatasetBackendNavigation
+from .abstract import DatasetBackendCalc, DatasetBackendNavigation, _temporary_name
 
 
 class PandasNavigation(DatasetBackendNavigation):
@@ -1236,18 +1236,55 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
     def lookup_by_index(
         self, keys: Any, column: str, source_index_column: str | None
     ) -> Any:
+        reserved = set(self.data.columns) | set(keys.data.columns)
+        lookup_name = _temporary_name("__hypex_lookup", reserved)
+        position_name = _temporary_name("__hypex_pos", reserved)
+        source_name = _temporary_name("__hypex_source_lookup", reserved)
+        key_order_name = _temporary_name("__hypex_key_order", reserved)
+        source_order_name = _temporary_name("__hypex_source_order", reserved)
+
+        lookup_labels = pd.Index(keys.data[column])
+        valid_lookup = ~lookup_labels.isna()
+        mapping = pd.DataFrame(
+            {
+                lookup_name: lookup_labels[valid_lookup],
+                position_name: keys.data.index[valid_lookup],
+                key_order_name: np.flatnonzero(valid_lookup),
+            }
+        )
+
         source_labels = (
             self.data.index
             if source_index_column is None
             else pd.Index(self.data[source_index_column])
         )
-        lookup_labels = pd.Index(keys.data[column])
-        positions = source_labels.get_indexer(lookup_labels)
-        valid = positions >= 0
-        result = self.data.iloc[positions[valid]].copy()
-        result.index = keys.data.index[valid]
+        valid_source = ~source_labels.isna()
+        source_positions = np.flatnonzero(valid_source)
+        source = self.data.iloc[source_positions].copy()
+        source[source_name] = source_labels[valid_source]
+        source[source_order_name] = source_positions
+
+        matched = mapping.merge(
+            source,
+            left_on=lookup_name,
+            right_on=source_name,
+            how="inner",
+            sort=False,
+        ).sort_values([key_order_name, source_order_name], kind="mergesort")
+        result = matched.drop(
+            columns=[
+                lookup_name,
+                position_name,
+                source_name,
+                key_order_name,
+                source_order_name,
+            ]
+        )
         if source_index_column is not None:
             result = result.drop(columns=[source_index_column])
+        result.index = pd.Index(
+            matched[position_name].to_numpy(), name=keys.data.index.name
+        )
         return self._wrap_result(result)
 
     def is_empty(self) -> bool:

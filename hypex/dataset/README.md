@@ -63,6 +63,12 @@ The abstract base carrying the implementation. Notable groups of members:
 * **Spark cache control** — `persist(storage_level, action)`, `unpersist`,
   `is_persisted`, `get_storage_level`, `get_cache_info`. No-ops on pandas.
 
+`lookup_by_index(keys, column=None, source_index_column=None)` returns source rows
+matching the supplied key values, indexed by the key dataset's index. Missing and
+null keys are omitted; duplicate keys and source labels produce all matches. When
+`source_index_column` is provided, it is used for matching and removed from the
+result.
+
 ### `Dataset` (`dataset.py`)
 
 The concrete class you normally instantiate. Adds `to_small_dataset()`.

@@ -36,7 +36,7 @@ from ...utils import (
     ScalarType,
     SparkTypeMapper,
 )
-from .abstract import DatasetBackendCalc, DatasetBackendNavigation
+from .abstract import DatasetBackendCalc, DatasetBackendNavigation, _temporary_name
 
 
 class SparkNavigation(DatasetBackendNavigation):
@@ -1395,32 +1395,38 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
     def lookup_by_index(
         self, keys: Any, column: str, source_index_column: str | None
     ) -> Any:
-        key_columns = set(keys.data.columns)
-        keys_reset = keys.data.reset_index()
-        position_field = next(
-            column for column in keys_reset.columns if column not in key_columns
+        reserved = set(self.data.columns) | set(keys.data.columns)
+        position_name = _temporary_name("__hypex_pos", reserved)
+        lookup_name = _temporary_name("__hypex_lookup", reserved)
+        source_name = source_index_column or _temporary_name(
+            "__hypex_source_lookup", reserved
         )
-        mapping = keys_reset.rename(
-            columns={position_field: "_hypex_pos", column: "_hypex_lookup"}
+
+        keys_data = keys.data.copy()
+        keys_data = keys_data[keys_data[column].notna()]
+        keys_data.index.name = position_name
+        keys_reset = keys_data.reset_index()
+        mapping = keys_reset[[position_name, column]].rename(
+            columns={column: lookup_name}
         )
 
         if source_index_column is None:
-            source_columns = set(self.data.columns)
-            source = self.data.reset_index()
-            source_index_column = next(
-                column for column in source.columns if column not in source_columns
-            )
+            source_data = self.data.copy()
+            source_data.index.name = source_name
+            source = source_data.reset_index()
         else:
             source = self.data
+        source = source[source[source_name].notna()]
 
         matched = mapping.merge(
             source,
-            left_on="_hypex_lookup",
-            right_on=source_index_column,
+            left_on=lookup_name,
+            right_on=source_name,
             how="inner",
         )
-        matched = matched.set_index("_hypex_pos", drop=True)
-        matched = matched.drop(columns=["_hypex_lookup", source_index_column])
+        matched = matched.set_index(position_name, drop=True)
+        matched = matched.drop(columns=[lookup_name, source_name])
+        matched.index.name = keys.data.index.name
         return self._wrap_result(matched)
 
     def is_empty(self) -> bool:

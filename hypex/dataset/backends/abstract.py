@@ -12,6 +12,14 @@ from typing import Any, Literal
 from ...utils import AbstractMethodError, BackendsEnum, FromDictTypes
 
 
+def _temporary_name(base: str, reserved: set[str]) -> str:
+    name = base
+    while name in reserved:
+        name = f"_{name}"
+    reserved.add(name)
+    return name
+
+
 class DatasetBackendNavigation(ABC):
     """Abstract interface for dataset navigation and basic I/O.
 

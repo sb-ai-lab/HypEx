@@ -1116,7 +1116,22 @@ class DatasetBase:
         column: str | None = None,
         source_index_column: str | None = None,
     ) -> Self:
-        """Look up rows by key values and index the result by the keys' index."""
+        """Look up source rows by key values.
+
+        Missing and null keys are omitted. Duplicate keys and duplicate source
+        labels produce all matching rows. The result is indexed by the key
+        dataset's index and retains the source column order and roles.
+
+        Args:
+            keys: Dataset containing lookup keys.
+            column: Key column. Required when ``keys`` has multiple columns;
+                inferred when it has exactly one column.
+            source_index_column: Optional source column to use instead of its index.
+                The column is removed from the result after lookup.
+
+        Returns:
+            A dataset containing matched source rows.
+        """
         if not isinstance(keys, DatasetBase):
             raise DataTypeError(type(keys))
         if type(keys._backend_data) is not type(self._backend_data):

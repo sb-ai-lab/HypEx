@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from hypex.dataset import (
+    AdditionalTargetRole,
     Dataset,
     ExperimentData,
     FeatureRole,
@@ -22,7 +23,7 @@ from hypex.experiments import (
     ParamsExperiment,
 )
 from hypex.reporters import Reporter
-from hypex.utils import BackendsEnum
+from hypex.utils import BackendsEnum, ExperimentDataEnum
 
 
 class _Recorder(Executor):
@@ -208,6 +209,56 @@ def test_on_role_without_matching_columns_returns_data_unchanged(data) -> None:
 
 def test_on_role_clears_tmp_roles_afterwards(data) -> None:
     OnRoleExperiment([_Recorder("a", [])], role=TargetRole()).execute(data)
+    assert data.ds.tmp_roles == {}
+
+
+def test_on_role_clears_iterative_tmp_roles_after_failure(data) -> None:
+    class _Fail(Executor):
+        def execute(self, d):
+            raise RuntimeError("executor failed")
+
+    executors = [_Fail()]
+    experiment = OnRoleExperiment(executors, role=TargetRole())
+    with pytest.raises(RuntimeError, match="executor failed"):
+        experiment.execute(data)
+
+    assert data.ds.tmp_roles == {}
+    assert experiment.executors is executors
+
+
+def test_on_role_clears_vector_tmp_roles_after_failure(data) -> None:
+    from hypex.comparators import StatsTTest
+
+    class _FailVector(StatsTTest):
+        def execute(self, d):
+            raise RuntimeError("vector executor failed")
+
+    executors = [_FailVector(grouping_role=GroupingRole())]
+    experiment = OnRoleExperiment(executors, role=TargetRole())
+    with pytest.raises(RuntimeError, match="vector executor failed"):
+        experiment.execute(data)
+
+    assert data.ds.tmp_roles == {}
+    assert experiment.executors is executors
+
+
+def test_on_role_sets_additional_target_role_on_dataset(data) -> None:
+    data.set_value(
+        ExperimentDataEnum.additional_fields,
+        "generated",
+        [1.0, 2.0, 3.0, 4.0, 5.0],
+        role=AdditionalTargetRole(),
+    )
+    seen = {}
+
+    class _Capture(Executor):
+        def execute(self, d):
+            seen.update(d.ds.tmp_roles)
+            return d
+
+    OnRoleExperiment([_Capture()], role=AdditionalTargetRole()).execute(data)
+
+    assert isinstance(seen["generated"], AdditionalTargetRole)
     assert data.ds.tmp_roles == {}
 
 

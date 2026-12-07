@@ -21,7 +21,6 @@ from ..reporters.matching import MatchingQualityReporter, MatchingReporter
 from ..utils import (
     ID_SPLIT_SYMBOL,
     MATCHING_INDEXES_SPLITTER_SYMBOL,
-    BackendsEnum,
     ExperimentDataEnum,
 )
 from ..utils.adapter import Adapter
@@ -73,10 +72,6 @@ class MatchingOutput(Output):
 
         if not experiment_data.ds.is_persisted:
             experiment_data.ds.checkpoint(eager=True)
-        original_columns = set(experiment_data.ds.columns)
-        ds_reset = experiment_data.ds.reset_index(drop=False)
-        idx_col = next(c for c in ds_reset.columns if c not in original_columns)
-        ds_reset.checkpoint(eager=True)
 
         self.indexes = Dataset.create_empty(
             roles={},
@@ -88,9 +83,8 @@ class MatchingOutput(Output):
         for i in range(len(indexes.columns)):
             t_indexes = indexes.iloc[:, i]
             col_name = t_indexes.columns[0]
-            matched_data = ds_reset.lookup_by_index(
-                t_indexes, col_name, source_index_column=idx_col
-            )
+            lookup_indexes = t_indexes[t_indexes[col_name] != -1]
+            matched_data = experiment_data.ds.lookup_by_index(lookup_indexes, col_name)
             matched_data = matched_data.rename(
                 {col: f"{col}_matched_{i}" for col in matched_data.columns}
             )
@@ -194,21 +188,20 @@ class MatchingOutput(Output):
         return indexes[0].append(indexes[1:]).sort()
 
     @staticmethod
-    def _get_spark_indexes(experiment_data: ExperimentData) -> Dataset:
-        """Select matched-index columns lazily from the experiment dataset.
+    def _get_additional_indexes(experiment_data: ExperimentData) -> Dataset:
+        """Select matched-index columns from the experiment dataset.
 
         ``FaissNearestNeighbors`` stores matched indices as
         ``AdditionalMatchingRole`` columns merged directly into
         ``experiment_data.ds`` (see ``ExperimentData._set_additional_fields``),
         already aligned to the dataset index with ``-1`` for unmatched
-        observations. Selecting these columns is a lazy Spark
-        transformation — no data is collected to the driver.
+        observations. Selecting these columns does not collect data to the driver.
 
         Args:
             experiment_data: The experiment data container.
 
         Returns:
-            A lazy Spark-backed ``Dataset`` with one ``indexes_{i}`` column
+            A backend-native ``Dataset`` with one ``indexes_{i}`` column
             per neighbor position, or an empty Dataset when no matched
             indices were stored.
         """
@@ -223,7 +216,7 @@ class MatchingOutput(Output):
         if not available:
             return Dataset.create_empty(
                 roles={},
-                backend=BackendsEnum.spark,
+                backend=experiment_data.ds.backend_type,
                 session=experiment_data.ds.session,
             )
         indexes = additional[available]
@@ -241,9 +234,8 @@ class MatchingOutput(Output):
     ) -> Dataset | SmallDataset:
         """Parse matched indexes from the summary string on the driver.
 
-        Legacy extraction path used only for the Pandas backend, where the
-        data already resides in driver memory. Handles three branches of
-        index extraction:
+        Compatibility extraction path for results without additional matching
+        columns. Handles three branches of index extraction:
 
         1. Nested grouped indexes (``are_nested=True``): alignment is done
            inside ``_collect_grouped_indexes`` per group.
@@ -361,11 +353,9 @@ class MatchingOutput(Output):
     def extract(self, experiment_data: ExperimentData) -> None:
         """Extract and format all matching results from experiment data.
 
-        For the Spark backend, matched indexes are taken directly from the
-        lazy ``additional_fields`` columns of ``experiment_data.ds`` — the
-        summary-string round trip and any driver-side index collection are
-        skipped entirely. For the Pandas backend, the legacy string-based
-        extraction is preserved.
+        Matched indexes are taken directly from ``additional_fields`` when
+        available. The summary string remains a compatibility fallback for
+        results that do not contain additional matching columns.
 
         Args:
             experiment_data: The experiment data container with matching
@@ -377,10 +367,10 @@ class MatchingOutput(Output):
         reformatted_summary = self._reformat_summary(self.summary)
 
         if self.compute_indexes:
-            if experiment_data.ds.backend_type == BackendsEnum.spark:
+            indexes = self._get_additional_indexes(experiment_data)
+            if indexes.columns:
                 reformatted_summary.pop("indexes", None)
-                indexes = self._get_spark_indexes(experiment_data)
-            else:
+            elif "indexes" in reformatted_summary or self.summary.get("indexes", ""):
                 indexes = self._extract_driver_indexes(
                     experiment_data, reformatted_summary
                 )
