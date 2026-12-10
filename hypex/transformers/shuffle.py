@@ -17,7 +17,7 @@ class Shuffle(Calculator):
 
     @staticmethod
     def _inner_function(data: Dataset, random_state: int | None = None) -> Dataset:
-        return cast(Dataset, data.sample(frac=1.0, random_state=random_state))
+        return data.sample(frac=1.0, random_state=random_state)
 
     def _generate_params_hash(self):
         self._params_hash = f"{self.random_state}"

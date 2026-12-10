@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, cast
 
 import numpy as np
 
@@ -270,8 +270,8 @@ class PSI(Comparator):
                 test_bin = test_bin & (test_data_column < right)
             data_count = data_bin.astype({data_bin.columns[0]: int}).sum()
             test_count = test_bin.astype({test_bin.columns[0]: int}).sum()
-            data_ratio = max(float(data_count) / len(data), epsilon)
-            test_ratio = max(float(test_count) / len(test_data), epsilon)
+            data_ratio = cast(float, max(float(data_count) / len(data), epsilon))
+            test_ratio = cast(float, max(float(test_count) / len(test_data), epsilon))
             psi += (test_ratio - data_ratio) * np.log(test_ratio / data_ratio)
         return {"PSI": psi}
 

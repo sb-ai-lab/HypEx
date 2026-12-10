@@ -22,6 +22,8 @@ class DatasetBackendNavigation(ABC):
     structural modifications.
     """
 
+    data: Any
+
     @property
     @abstractmethod
     def persist_key(self) -> str | None:
