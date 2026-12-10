@@ -29,7 +29,53 @@ AAScoreAnalyzer     → picks the best split, rebuilds the splitter from its id
 | File | Contents |
 |---|---|
 | `aa.py` | `AASplitter`, `AASplitterWithStratification`. |
-| `__init__.py` | Exports both. |
+| `quota.py` | `quota_sample` and `QuotaSampleResult`. |
+| `__init__.py` | Public splitter and quota sampling exports. |
+
+## Quota sampling
+
+```python
+from hypex.splitters import quota_sample
+
+result = quota_sample(
+    reference,
+    pool,
+    strata=["pre_spends_bin", "industry"],
+    id_column="user_id",
+    priority_column="preferred",
+    anchor_rank=1,
+    random_state=17,
+)
+```
+
+`quota_sample` selects a subset of a pool using the stratum counts in a
+reference Dataset. For each stratum it divides the reference count (minimum
+one) and pool count by the total reference size to obtain `p1` and `p2`.
+It ranks strata with pool rows by descending `p1 / p2`, breaking ties by
+ascending stratum keys. The selected anchor rank sets the scale to the anchor
+pool count divided by its `p1`. The anchor gets its full pool count. Each other
+available stratum gets `int(scale * p1)`, bounded by one and the pool count.
+
+Both inputs must be nonempty and use the same backend. Stratum keys must be
+non-null and have the same kind of values on both inputs. Integer widths may
+differ, as may floating-point widths. Integer and floating-point keys should be
+normalized to a common type before sampling. The pool must have unique,
+non-null IDs. Optional priority values are `0` or `1` (booleans are accepted),
+and the sampler uses rows marked `1` first. Seeding is reproducible within a
+backend. Pandas uses the input row order within each stratum. Spark uses the
+seeded hash of each row's ID with the ID as the final tie-breaker.
+
+`result.sample` is a Dataset with the pool's index and roles. `result.quotas`
+is a Dataset with the union of stratum keys and columns `cnt1`, `cnt2`, `p1`,
+`p2`, `ratio`, `argm` (one-based available rank), `goal`, and `quota`.
+Reference-only strata have a missing ratio and rank and a quota of zero.
+`result.scale` contains the scale factor used for the goals.
+
+The [quota sampling notebook](../../examples/tutorials/QuotaSamplingTutorial.ipynb)
+uses the standard synthetic HypEx tutorial data. It matches the candidate pool
+to a reference group across baseline spend bins and industry, then writes two
+parquet outputs. Set `BACKEND` to use pandas or Spark, or set `INPUT_PATH` to
+use your own parquet data with the tutorial schema.
 
 ## Key classes
 
