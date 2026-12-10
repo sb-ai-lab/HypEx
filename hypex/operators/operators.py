@@ -134,7 +134,7 @@ class MatchingMetrics(GroupOperator):
         cls = backend_factory.resolve_backend(MatchingMetricsExtension, data.ds)
         compare_result = cls(
             self.grouping_role, self.target_roles, self.metric, self.n_neighbors
-        ).calc(data.ds)
+        ).calc(data.ds, ate_variance=Bias.get_ate_variance(data))
 
         return self._set_value(data, compare_result)
 
@@ -161,7 +161,7 @@ class Bias(GroupOperator):
            using the matched observations as the training signal.
         2. Compute the matched (counterfactual) features by averaging
            over the matched pairs for each observation.
-        3. Estimate bias as: (X - X_matched) · coefficients,
+        3. Estimate bias as: (X_matched - X) · coefficients,
            where X are the original features and X_matched are the
            pair-averaged features.
 
@@ -256,26 +256,25 @@ class Bias(GroupOperator):
             role=value.roles,
         )
 
-    @classmethod
-    def _inner_function(
-        cls,
-        data: Dataset,
-        test_data: Dataset | None = None,
-        target_fields: list[str] | None = None,
-        features_fields: list[str] | None = None,
-        **kwargs,
-    ) -> dict:
-        pass
+    @staticmethod
+    def get_ate_variance(data: ExperimentData) -> float | None:
+        """Return the variance belonging to the same Bias output used by MatchingMetrics."""
+        fields = data.ds.search_columns(AdditionalStatisticRole())
+        if not fields or not fields[0].endswith("_bias"):
+            return None
+        executor_id = fields[0][: -len("_bias")]
+        return data.variables.get(executor_id, {}).get("ate_variance")
 
     @classmethod
-    def _execute_inner_function(
-        cls,
-        grouping_data,
-        target_fields: list[str] | None = None,
-        features_fields: list[str] | None = None,
-        **kwargs,
-    ) -> dict:
-        pass
+    def _inner_function(cls, data: Dataset, test_data=None, **kwargs):
+        implementation = backend_factory.resolve_backend(BiasExtension, data)
+        return implementation(
+            kwargs["grouping_role"], kwargs["target_roles"]
+        ).calc_with_ate_variance(data)
+
+    @classmethod
+    def _execute_inner_function(cls, grouping_data, target_fields=None, **kwargs):
+        return cls._inner_function(grouping_data, **kwargs)
 
     def execute(self, data: ExperimentData) -> ExperimentData:
         """
@@ -318,14 +317,16 @@ class Bias(GroupOperator):
             not target_fields and data.initial_ds.tmp_roles
         ):  # if the column is not suitable for the test, then the target will be empty, but if there is a role tempo, then this is normal behavior
             return data
-        cls = backend_factory.resolve_backend(BiasExtension, data.ds)
-        compare_result: Dataset = cls(self.grouping_role, self.target_roles).calc(
-            data.ds
+        compare_result, variance = self._execute_inner_function(
+            data.ds, grouping_role=self.grouping_role, target_roles=self.target_roles
         )
         compare_result.roles["bias"] = AdditionalStatisticRole()
         compare_result.roles["matched_target"] = AdditionalTargetRole()
 
         output = self._set_value(data, compare_result)
+        output.set_value(
+            ExperimentDataEnum.variables, self.id, variance, key="ate_variance"
+        )
         if compare_result.is_persisted:
             compare_result.unpersist()
         return output

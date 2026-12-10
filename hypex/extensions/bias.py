@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
 from .._spark import (
     PYSPARK_AVAILABLE,
+    Correlation,
     F,
     LinearRegression,
     SparkDF,
     StorageLevel,
+    Summarizer,
     VectorAssembler,
+    array_to_vector,
 )
+from ..config import MatchingConfig
 from ..dataset import (
     ABCRole,
     AdditionalMatchingRole,
@@ -26,7 +32,101 @@ from ..utils.logger import logger
 from ..utils.registry import backend_factory
 from ._spark_checkpoint import checkpoint_spark_frame
 from .abstract import Extension
-from ..config import MatchingConfig
+
+
+def _variance_parameters(mean, std, matched_corr, outcome_corr, n, sign):
+    """Solve the influence equation in standardized coordinates.
+
+    The summary vector is [matched X, original X, original Y].  The two
+    correlation matrices are for matched X and for (original X, Y).
+    The original-outcome regression estimates group noise with residual df.
+    """
+    p = len(matched_corr)
+    if n <= p + 1 or np.any(std[:p] == 0) or not np.isfinite(matched_corr).all():
+        return None
+    if np.linalg.matrix_rank(matched_corr) < p:
+        return None
+    # G = (n-1) diag(std) corr diag(std); d uses sums rather than means.
+    imbalance = sign * (mean[:p] - mean[p : 2 * p])
+    v = np.linalg.solve(matched_corr, imbalance / std[:p])
+    v *= n / ((n - 1) * std[:p])
+
+    # Constant features and constant outcomes contribute zero covariance.
+    corr = np.nan_to_num(outcome_corr, nan=0.0)
+    active = std[p:-1] > 0
+    design = corr[:-1, :-1][np.ix_(active, active)]
+    cross = corr[:-1, -1][active]
+    coefs, _, rank, _ = np.linalg.lstsq(design, cross, rcond=None)
+    raw_slopes = np.zeros(p)
+    raw_slopes[active] = coefs * std[-1] / std[p:-1][active]
+    # var_samp of these scaled residuals equals RSS / (n - rank - 1).
+    df_scale = np.sqrt((n - 1) / (n - rank - 1))
+    return mean, v, raw_slopes, df_scale
+
+
+def _pandas_parameters(frame, columns, sign):
+    values = frame[columns].to_numpy(dtype=float)
+    if len(values) < 2 or not np.isfinite(values).all():
+        return None
+    p = (len(columns) - 1) // 2
+    mean = values.mean(axis=0)
+    std = values.std(axis=0, ddof=1)
+    z = (values - mean) / np.where(std > 0, std, 1)
+    matched, original = z[:, :p], z[:, p:]
+    return _variance_parameters(
+        mean,
+        std,
+        matched.T @ matched / (len(z) - 1),
+        original.T @ original / (len(z) - 1),
+        len(z),
+        sign,
+    )
+
+
+def _spark_parameters(frame, columns, sign):
+    # MLlib computes the two small correlation matrices on executors. The
+    # driver only receives O(p²) statistics, never the training observations.
+    assembled = VectorAssembler(
+        inputCols=columns, outputCol="_ate_x", handleInvalid="keep"
+    ).transform(frame)
+    vector = F.col("_ate_x")
+    summary = assembled.select(
+        Summarizer.metrics("count", "mean", "std").summary(vector)
+    ).first()[0]
+    n = summary["count"]
+    mean, std = summary["mean"].toArray(), summary["std"].toArray()
+    p = (len(columns) - 1) // 2
+    if (
+        n <= p + 1
+        or not np.isfinite(mean).all()
+        or not np.isfinite(std).all()
+        or (std[:p] == 0).any()
+    ):
+        return None
+    scale = np.where(std > 0, std, 1)
+    standardized = [
+        (F.col(c) - float(m)) / float(s) for c, m, s in zip(columns, mean, scale)
+    ]
+
+    def correlation(start, stop):
+        block = frame.select(
+            array_to_vector(F.array(*standardized[start:stop])).alias("_block")
+        )
+        return Correlation.corr(block, "_block").first()[0].toArray()
+
+    return _variance_parameters(
+        mean, std, correlation(0, p), correlation(p, len(columns)), n, sign
+    )
+
+
+def _warn_unavailable():
+    warnings.warn(
+        "Conditional ATE variance requires finite two-sided OLS data, "
+        "a full-rank matched design and residual degrees of freedom; "
+        "using the original matching variance.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
 
 
 class BiasExtension(Extension):
@@ -38,8 +138,7 @@ class BiasExtension(Extension):
     computes the difference between the observed and predicted values.
 
     The bias is defined as:
-        - For treatment group: bias_t = (X - X_matched) * coefficients_t
-        - For control group:   bias_c = (X - X_matched) * coefficients_c
+        - For both groups: bias = (X_matched - X) @ donor_outcome_slopes.
 
     Subclasses must implement backend-specific logic for Pandas and Spark.
 
@@ -93,7 +192,15 @@ class BiasExtension(Extension):
         raise NotImplementedError
 
     def calc(self, data: Dataset, **kwargs):
-        """Execute the full bias estimation pipeline."""
+        """Return the bias columns without computing their ATE variance."""
+        result, _ = self._fit(data, ate_inference=False)
+        return result
+
+    def calc_with_ate_variance(self, data: Dataset):
+        """Return the usual bias columns and their conditional ATE variance."""
+        return self._fit(data, ate_inference=True)
+
+    def _fit(self, data: Dataset, ate_inference: bool):
         raise NotImplementedError
 
     def _calc_coefs(self, data: Dataset) -> np.ndarray:
@@ -308,8 +415,6 @@ class PandasBisaExtesion(BiasExtension):
 
         n_unmatched = int(nan_mask.sum())
         if n_unmatched > 0:
-            import warnings
-
             warnings.warn(
                 f"BiasExtension: {n_unmatched} of {len(data)} observations "
                 f"have no valid match. They will be excluded from the "
@@ -329,12 +434,12 @@ class PandasBisaExtesion(BiasExtension):
         final_data = final_data.set_index("index")
         return final_data
 
-    def calc(self, data: Dataset, **kwargs) -> Dataset:
+    def _fit(self, data: Dataset, ate_inference: bool):
         """Execute the full bias estimation pipeline for Pandas datasets.
 
         Args:
             data: The input dataset with matched indices and features.
-            **kwargs: Additional arguments (ignored).
+            ate_inference: Also compute the conditional ATE variance.
 
         Returns:
             A Dataset containing the ``bias`` and ``matched_target``
@@ -365,8 +470,6 @@ class PandasBisaExtesion(BiasExtension):
             or matched_data.empty
             or initial_data[matched_cols].isna().all().all()
         ):
-            import warnings
-
             warnings.warn(
                 "BiasExtension: no valid matches found for any observation. "
                 "Treatment effect estimation will produce NaN results.",
@@ -383,14 +486,64 @@ class PandasBisaExtesion(BiasExtension):
             return Dataset(
                 roles={"bias": InfoRole(), "matched_target": InfoRole()},
                 data=final_data,
-            )
+            ), None
 
         # ── Normal path: regression + bias ───────────────────────────
         coefficients_1, coefficients_2 = self._calc_coefs(initial_data)
         final_data = self._calc_bias(initial_data, coefficients_1, coefficients_2)
+        variance = None
+        if ate_inference and self.features:
+            variance = self._ate_variance(initial_data, data[neighbors_cols].raw_data)
         return Dataset(
             roles={"bias": InfoRole(), "matched_target": InfoRole()},
             data=final_data,
+        ), variance
+
+    def _ate_variance(self, data, neighbors):
+        columns = [f"{c}_matched" for c in self.features] + [
+            *self.features,
+            self.target_field,
+        ]
+        valid = neighbors.notna() & neighbors.ne(-1)
+        count = valid.sum(axis=1)
+        if (count == 0).any():
+            if (count > 0).groupby(data[self.group_field]).any().all():
+                _warn_unavailable()
+            return None
+        pair_weight = pd.Series(index=data.index, dtype=float)
+        own_weight = pd.Series(index=data.index, dtype=float)
+        noise = {}
+        for sign, (group_id, group) in zip(
+            (-1, 1), data.groupby(self.group_field, sort=True)
+        ):
+            params = _pandas_parameters(group, columns, sign)
+            if params is None:
+                _warn_unavailable()
+                return None
+            mean, direction, slopes, df_scale = params
+            p = len(self.features)
+            h = (group[columns[:p]].to_numpy() - mean[:p]) @ direction
+            residual = (
+                group[self.target_field]
+                - mean[-1]
+                - (group[self.features] - mean[p:-1]) @ slopes
+            )
+            noise[group_id] = residual.var() * df_scale**2
+            own_weight.loc[group.index] = sign
+            pair_weight.loc[group.index] = (h - sign) / count.loc[group.index]
+        # Use the observed number of donors for each matched mean (including ragged K).
+        donors = neighbors.where(valid).stack()
+        contribution = (
+            pd.Series(
+                pair_weight.reindex(donors.index.get_level_values(0)).to_numpy(),
+                index=donors.to_numpy(),
+            )
+            .groupby(level=0)
+            .sum()
+        )
+        weight = own_weight + contribution.reindex(data.index, fill_value=0)
+        return float(
+            (weight**2 * data[self.group_field].map(noise)).sum() / len(data) ** 2
         )
 
 
@@ -423,6 +576,7 @@ class SparkBisaExtesion(BiasExtension):
         data: Dataset,
         neighbors_cols: list[str] | str,
         numeric_cols: list[str] | str,
+        count_matches: bool = False,
     ) -> SparkDF:
         """Prepare matched features for bias estimation using PySpark.
 
@@ -455,11 +609,12 @@ class SparkBisaExtesion(BiasExtension):
             .join(other=t_data, on="index")
             .groupBy("initial_index")
             .agg(
+                *([F.count("*").alias("_ate_match_count")] if count_matches else []),
                 *[
                     F.mean(col).alias(col + "_matched")
                     for col in t_data.columns
                     if col != "index"
-                ]
+                ],
             )
         )
 
@@ -489,10 +644,7 @@ class SparkBisaExtesion(BiasExtension):
         return indexes, matched
 
     def _calc_coefs(self, data: SparkDF, groups: tuple) -> np.ndarray:
-        """Distributed linear regression coefficient estimation using MLlib.
-
-        Fits a separate Spark LinearRegression model for each group. Data is
-        repartitioned by the group field to optimize distributed training.
+        """Fit a separate Spark LinearRegression model for each recipient group.
 
         Args:
             data: SparkDF containing matched features and targets.
@@ -509,14 +661,11 @@ class SparkBisaExtesion(BiasExtension):
             labelCol=labels,
             regParam=MatchingConfig.BIAS_REG_PARAM,
         )
-        # data = data.repartition(F.col(self.group_field))
 
         weights = []
         for group in groups:
-            fit_data = (
-                data
-                .where(F.col(self.group_field) == group)
-                .select(labels, *features)
+            fit_data = data.where(F.col(self.group_field) == group).select(
+                labels, *features
             )
             model = lr.fit(assembler.transform(fit_data))
             weights.append(model.coefficients.toArray())
@@ -574,7 +723,74 @@ class SparkBisaExtesion(BiasExtension):
         )
         return final_data
 
-    def calc(self, data: Dataset, **kwargs) -> Dataset:
+    def _ate_variance(self, data, groups, neighbors):
+        """Accumulate own and donor contributions before squaring each outcome weight."""
+        features = [f"{c}_matched" for c in self.features]
+        columns = [*features, *self.features, self.target_field]
+        weights = []
+        residuals = []
+        for sign, group in zip((-1, 1), groups):
+            params = _spark_parameters(
+                data.where(F.col(self.group_field) == group), columns, sign
+            )
+            if params is None:
+                _warn_unavailable()
+                return None
+            mean, direction, slopes, df_scale = params
+            h = sum(
+                (F.col(c) - float(m)) * float(v)
+                for c, m, v in zip(features, mean, direction)
+            )
+            fitted = sum(
+                (F.col(c) - float(m)) * float(v)
+                for c, m, v in zip(self.features, mean[len(features) : -1], slopes)
+            )
+            weights.append((h - sign) / F.col("_ate_match_count"))
+            residuals.append(
+                (F.col(self.target_field) - float(mean[-1]) - fitted) * float(df_scale)
+            )
+        first = F.col(self.group_field) == groups[0]
+        # Position zero is the recipient's own outcome; remaining positions are donors.
+        sources = data.select(
+            F.array("initial_index", *neighbors).alias("indices"),
+            self.group_field,
+            F.when(first, -1.0).otherwise(1.0).alias("own"),
+            F.when(first, weights[0]).otherwise(weights[1]).alias("pair_weight"),
+            F.when(first, residuals[0]).otherwise(residuals[1]).alias("residual"),
+        )
+        edges = sources.select(
+            self.group_field,
+            "own",
+            "pair_weight",
+            "residual",
+            F.posexplode("indices").alias("position", "donor_id"),
+        )
+        is_own = F.col("position") == 0
+        donors = edges.groupBy("donor_id").agg(
+            F.sum(F.when(is_own, F.col("own")).otherwise(F.col("pair_weight"))).alias(
+                "weight"
+            ),
+            F.first(F.when(is_own, F.col(self.group_field)), ignorenulls=True).alias(
+                "arm"
+            ),
+            F.max(F.when(is_own, F.col("residual"))).alias("noise"),
+        )
+        stats = (
+            donors.where(F.col("arm").isNotNull())
+            .groupBy("arm")
+            .agg(
+                F.count("*").alias("n"),
+                F.var_samp("noise").alias("sigma2"),
+                F.sum(F.col("weight") ** 2).alias("sum_sq"),
+            )
+            .collect()
+        )
+        return (
+            sum(row.sigma2 * row.sum_sq for row in stats)
+            / sum(row.n for row in stats) ** 2
+        )
+
+    def _fit(self, data: Dataset, ate_inference: bool):
         """Execute the full distributed bias estimation pipeline.
 
         Handles caching, model fitting, and bias computation across Spark
@@ -582,10 +798,10 @@ class SparkBisaExtesion(BiasExtension):
 
         Args:
             data: The input dataset with matched indices and features.
-            **kwargs: Additional arguments (ignored).
+            ate_inference: Also compute the conditional ATE variance.
 
         Returns:
-            A checkpointed Dataset containing the 'bias' and 'matched_target' columns.
+            Bias columns and an optional scalar conditional ATE variance.
         """
         storage_level = data.get_storage_level() or "MEMORY_AND_DISK"
         self._set_columns(data)
@@ -596,25 +812,61 @@ class SparkBisaExtesion(BiasExtension):
             if col != self.group_field and col != self.target_field
         ]
 
+        inference = (
+            ate_inference and bool(self.features) and MatchingConfig.BIAS_REG_PARAM == 0
+        )
+        if ate_inference and MatchingConfig.BIAS_REG_PARAM != 0:
+            warnings.warn(
+                "Regularized Spark Bias uses the original matching variance.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         matched_data = self._prepare_data(
-            data=data, neighbors_cols=neighbors_cols, numeric_cols=numeric_cols
+            data=data,
+            neighbors_cols=neighbors_cols,
+            numeric_cols=numeric_cols,
+            count_matches=inference,
         )
         initial_data: SparkDF = data[
-            [*numeric_cols, self.group_field]
+            [*numeric_cols, self.group_field, *(neighbors_cols if inference else [])]
         ].raw_data.to_spark(index_col="initial_index")
-        initial_data = initial_data.join(matched_data, on="initial_index").persist(
-            self.STORAGE_DICT[storage_level]
-        )
+        initial_data = initial_data.join(
+            matched_data, on="initial_index", how="left" if inference else "inner"
+        ).persist(self.STORAGE_DICT[storage_level])
         try:
-            # This scan also fills the cache used by both fits and the final projection.
-            group_1, group_2, *_ = sorted(
-                row[0]
-                for row in initial_data.select(self.group_field).distinct().collect()
+            fit_data = (
+                initial_data.where(F.col("_ate_match_count").isNotNull())
+                if inference
+                else initial_data
             )
+            # Materialize the shared cache and check whether every recipient has a match.
+            if inference:
+                counts = (
+                    initial_data.groupBy(self.group_field)
+                    .agg(
+                        F.count("*").alias("n"),
+                        F.count("_ate_match_count").alias("matched"),
+                    )
+                    .collect()
+                )
+                group_1, group_2, *_ = sorted(row[0] for row in counts if row.matched)
+                inference = all(row.n == row.matched for row in counts)
+                if not inference:
+                    _warn_unavailable()
+            else:
+                group_1, group_2, *_ = sorted(
+                    row[0]
+                    for row in fit_data.select(self.group_field).distinct().collect()
+                )
             groups = (group_1, group_2)
-            coefficients_1, coefficients_2 = self._calc_coefs(initial_data, groups)
+            coefficients_1, coefficients_2 = self._calc_coefs(fit_data, groups)
+            variance = (
+                self._ate_variance(initial_data, groups, neighbors_cols)
+                if inference
+                else None
+            )
             final_data = self._calc_bias(
-                initial_data, coefficients_1, coefficients_2, groups
+                fit_data, coefficients_1, coefficients_2, groups
             )
             final_data = checkpoint_spark_frame(final_data)
         finally:
@@ -624,4 +876,4 @@ class SparkBisaExtesion(BiasExtension):
             final_data.pandas_api(index_col="index"), roles={}, small=False
         )
         final_dataset.index.name = None
-        return final_dataset
+        return final_dataset, variance

@@ -190,7 +190,10 @@ class MatchingMetricsExtension(Extension):
         )
 
     def _calc_metrics(
-        self, stats_itc: dict[str, float], stats_itt: dict[str, float]
+        self,
+        stats_itc: dict[str, float],
+        stats_itt: dict[str, float],
+        ate_variance: float | None = None,
     ) -> dict[str, float]:
         """Compute final ATT, ATC, and ATE metrics with confidence intervals.
 
@@ -263,19 +266,17 @@ class MatchingMetricsExtension(Extension):
         ) / (stats_itt["count"] + stats_itc["count"])
         N = m + n
 
-        sum_c = float(stats_itc.get("sum", 0.0))
-        sum_t = float(stats_itt.get("sum", 0.0))
-
-        sq_c = float(stats_itc["sq_sum"])
-        sq_t = float(stats_itt["sq_sum"])
-
-        ate_var = (
-            var_c * (m + 2.0 * sum_c + sq_c) + var_t * (n + 2.0 * sum_t + sq_t)
-        ) / (N**2)
-
-        ate_se = float(np.sqrt(max(ate_var, 0.0)))
-
-        p_val_ate = self._calc_p_value(ate / ate_se)
+        if ate_variance is None:
+            sum_c = float(stats_itc.get("sum", 0.0))
+            sum_t = float(stats_itt.get("sum", 0.0))
+            ate_variance = (
+                var_c * (m + 2.0 * sum_c + sq_c) + var_t * (n + 2.0 * sum_t + sq_t)
+            ) / N**2
+        ate_se = float(np.sqrt(max(ate_variance, 0.0)))
+        if ate_se == 0.0:
+            p_val_ate = 0.0 if ate != 0.0 else float("nan")
+        else:
+            p_val_ate = self._calc_p_value(ate / ate_se)
         return {
             "ATT": [
                 stats_itt["mean"],
@@ -324,7 +325,7 @@ class MatchingMetricsExtension(Extension):
         self.bias_field = bias_col
 
         stats_itc, stats_itt = self._calc_stats_and_weights(new_data)
-        return self._calc_metrics(stats_itc, stats_itt)
+        return self._calc_metrics(stats_itc, stats_itt, kwargs.get("ate_variance"))
 
 
 @backend_factory.register(MatchingMetricsExtension, PandasDataset)
