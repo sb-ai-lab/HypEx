@@ -3,7 +3,7 @@ from __future__ import annotations
 import warnings
 from copy import deepcopy
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 from ..dataset import Dataset, ExperimentData, FeatureRole, SmallDataset, TargetRole
 from ..experiments.base import Experiment
@@ -333,10 +333,11 @@ class ExperimentShell:
             # back into the caller's ExperimentData.
             data = data.copy()
 
-        experiment_data = cast(ExperimentData, data)
+        experiment_data = data
         if experiment_data.ds.backend_type == BackendsEnum.spark:
+            dtype: dict[type, type] = {Decimal: float}
             experiment_data = TypeCaster(
-                dtype={Decimal: float},
+                dtype=dtype,
                 roles=[FeatureRole(), TargetRole()],
                 downcasting=False,
             ).execute(experiment_data)
