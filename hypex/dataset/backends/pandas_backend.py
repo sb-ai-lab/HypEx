@@ -1487,18 +1487,20 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
 
     def corr(
         self,
+        method: str = "pearson",
         numeric_only: bool = False,
     ) -> pd.DataFrame | float:
-        """Compute pairwise correlation of columns using Pearson method.
+        """Compute pairwise correlation of columns.
 
         Args:
+            method: Correlation method supported by pandas.
             numeric_only: Include only numeric columns if True.
 
         Returns:
             pd.DataFrame: Correlation matrix.
         """
         return self._wrap_result(
-            self.data.corr(method="pearson", numeric_only=numeric_only)
+            self.data.corr(method=method, numeric_only=numeric_only)
         )
 
     def isna(self) -> pd.DataFrame:
@@ -1699,7 +1701,7 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
         buckets to labels via the ``edges`` thresholds.
 
         Note:
-            The hash function differs from the Spark backend (MD5 vs
+            The hash function differs from the Spark backend (SipHash vs
             Murmur3), so the exact split assignment may differ across
             backends for the same seed. Determinism is guaranteed
             within each backend.
