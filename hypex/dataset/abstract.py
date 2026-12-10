@@ -1456,7 +1456,7 @@ class DatasetBase:
         )
 
     def cov(self) -> DatasetBase:
-        t_data = self.backend_data.cov()
+        t_data = cast("PandasDataset | SparkDataset", self.backend_data.cov())
         return self._from_derived_backend(
             roles={column: DefaultRole() for column in t_data.columns}, data=t_data
         )
