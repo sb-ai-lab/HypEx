@@ -317,7 +317,12 @@ class DatasetBase:
 
         self.default_role = default_role
         if roles is None:
-            parsed_roles = data.roles if isinstance(data, DatasetBase) else {}
+            inherited_roles = getattr(data, "roles", None)
+            parsed_roles = (
+                cast("dict[str, ABCRole]", inherited_roles)
+                if inherited_roles is not None
+                else {}
+            )
         else:
             parsed_roles = (
                 self._parse_roles(roles)
