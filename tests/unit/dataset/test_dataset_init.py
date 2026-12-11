@@ -121,6 +121,20 @@ def test_create_empty(make_dataset) -> None:
     assert set(ds.roles.keys()) == {"a", "b"}
 
 
+def test_create_empty_preserves_pandas_index_metadata() -> None:
+    from hypex.dataset.backends import PandasDataset
+
+    index = pd.Index([10, 20], dtype="int64", name="row_id")
+    columns = pd.Index(["a", "b"], name="field")
+    backend = PandasDataset().create_empty(index=index, columns=columns)
+
+    pd.testing.assert_index_equal(backend.data.index, index)
+    pd.testing.assert_index_equal(backend.data.columns, columns)
+
+    ds = Dataset.create_empty(roles={"a": FeatureRole()}, index=index)
+    pd.testing.assert_index_equal(ds.index, index)
+
+
 def test_spark_dataset_requires_session() -> None:
     """Building a SparkDataset without a session raises TypeError."""
     pytest.importorskip("pyspark")
