@@ -299,3 +299,72 @@ def test_write_log_is_callable_on_instance_and_class(tmp_path) -> None:
     MatchingMetrics._write_log(str(log), "second", "2.5s")
     assert log.read_text() == "first: 1.5s\nsecond: 2.5s\n"
     assert isinstance(MatchingMetrics.__dict__["_write_log"], staticmethod)
+
+
+@pytest.mark.parametrize(
+    "backend", [BackendsEnum.pandas, BackendsEnum.spark], indirect=True
+)
+def test_bias_ate_variance_matches_outcome_perturbations(make_dataset):
+    """Repeated donors and partial K must carry the fitted outcome influence."""
+    rng = np.random.default_rng(782)
+    n = 36
+    group = np.repeat([0, 1], n // 2)
+    x = rng.normal(size=(n, 2)) + group[:, None] * [2, 1]
+    y = x[:, 0] - x[:, 1] + 6 * group + rng.normal(size=n) * (1 + group)
+    neighbors = rng.integers(0, n // 3, size=(n, 2)) + (1 - group[:, None]) * (n // 2)
+    neighbors[::3, 1] = -1
+    frame = pd.DataFrame(
+        dict(
+            x=x[:, 0],
+            z=x[:, 1],
+            y=y,
+            treat=group,
+            n1=neighbors[:, 0],
+            n2=neighbors[:, 1],
+        )
+    )
+    ds = make_dataset(
+        frame,
+        {
+            "x": FeatureRole(),
+            "z": FeatureRole(),
+            "y": TargetRole(),
+            "treat": TreatmentRole(),
+            "n1": AdditionalMatchingRole(),
+            "n2": AdditionalMatchingRole(),
+        },
+    )
+    data = Bias(TreatmentRole(), [TargetRole()]).execute(ExperimentData(ds))
+    metric = MatchingMetrics(
+        TreatmentRole(), [TargetRole()], metric="ate", n_neighbors=2
+    )
+    estimate, se, p_value, low, high = metric.execute(data).variables[metric.id]["ATE"]
+
+    donor_ids = [ids[ids >= 0] for ids in neighbors]
+    matched_x = np.array([x[ids].mean(axis=0) for ids in donor_ids])
+    outcome_design = np.column_stack((np.ones(n), x))
+    matched_design = np.column_stack((np.ones(n), matched_x))
+
+    def reference(outcomes):
+        matched_y = np.array([outcomes[ids].mean() for ids in donor_ids])
+        effects = outcomes - matched_y
+        for g in (0, 1):
+            mask = group == g
+            coef = np.linalg.lstsq(matched_design[mask], matched_y[mask], rcond=None)[
+                0
+            ][1:]
+            effects[mask] += (matched_x[mask] - x[mask]) @ coef
+        return np.mean((2 * group - 1) * effects)
+
+    weights = np.array([reference(basis) for basis in np.eye(n)])
+    variance = 0.0
+    for g in (0, 1):
+        mask = group == g
+        design = outcome_design[mask]
+        coef, _, rank, _ = np.linalg.lstsq(design, y[mask], rcond=None)
+        resid = y[mask] - design @ coef
+        variance += np.sum(weights[mask] ** 2) * (resid @ resid) / (len(resid) - rank)
+    assert estimate == pytest.approx(reference(y))
+    assert se == pytest.approx(np.sqrt(variance))
+    assert (low, high) == pytest.approx((estimate - 1.96 * se, estimate + 1.96 * se))
+    assert p_value == pytest.approx(2 * norm.sf(abs(estimate / se)))

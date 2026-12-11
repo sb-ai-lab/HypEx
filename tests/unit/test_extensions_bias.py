@@ -208,3 +208,33 @@ def test_spark_prepare_data_returns_indexes_and_matched(spark_session) -> None:
     np.testing.assert_allclose(
         mdf["x_matched"].to_numpy(), df.x.to_numpy()[df.nn.to_numpy()]
     )
+
+
+def test_ate_variance_fallback_preserves_bias_for_singular_design():
+    frame = _frame()
+    frame["duplicate"] = 2 * frame["x"]
+    ds = Dataset(roles={**ROLES, "duplicate": FeatureRole()}, data=frame)
+    baseline = _ext().calc(ds).raw_data
+    with pytest.warns(RuntimeWarning, match="full-rank"):
+        corrected, variance = _ext().calc_with_ate_variance(ds)
+    assert variance is None
+    pd.testing.assert_frame_equal(corrected.raw_data, baseline)
+
+
+@pytest.mark.spark
+def test_spark_positive_regularization_preserves_previous_variance(
+    spark_session, monkeypatch
+):
+    from hypex.config import MatchingConfig
+
+    monkeypatch.setattr(MatchingConfig, "BIAS_REG_PARAM", 0.1)
+    ds = Dataset(
+        roles=dict(ROLES),
+        data=_frame(),
+        backend=BackendsEnum.spark,
+        session=spark_session,
+    )
+    cls = backend_factory.resolve_backend(BiasExtension, ds)
+    with pytest.warns(RuntimeWarning, match="Regularized"):
+        _, variance = cls(TreatmentRole(), [TargetRole()]).calc_with_ate_variance(ds)
+    assert variance is None
