@@ -803,8 +803,8 @@ class PandasNavigation(DatasetBackendNavigation):
             self: Returns self for method chaining.
         """
         self.data = pd.DataFrame(
-            index=list(index) if index is not None else None,
-            columns=list(columns) if columns is not None else None,
+            index=cast(Any, index) if index is not None else None,
+            columns=cast(Any, columns) if columns is not None else None,
         )
         return self
 
