@@ -3,9 +3,9 @@ from __future__ import annotations
 import warnings
 from copy import deepcopy
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
-from ..dataset import Dataset, ExperimentData, FeatureRole, TargetRole
+from ..dataset import Dataset, ExperimentData, FeatureRole, SmallDataset, TargetRole
 from ..experiments.base import Experiment
 from ..reporters import Reporter
 from ..transformers.type_caster import TypeCaster
@@ -113,7 +113,7 @@ class Output:
         print(output.plots)  # Access additional report
     """
 
-    summary: Dataset
+    summary: Dataset | SmallDataset | dict[str, Any]
     _experiment_data: ExperimentData
 
     def __init__(
@@ -139,13 +139,13 @@ class Output:
         return self.summary_reporter
 
     @property
-    def resume(self) -> Dataset:
+    def resume(self) -> Dataset | SmallDataset | dict[str, Any]:
         """Deprecated alias of ``summary``."""
         _warn_resume_deprecated("resume", "summary")
         return self.summary
 
     @resume.setter
-    def resume(self, value: Dataset) -> None:
+    def resume(self, value: Dataset | SmallDataset | dict[str, Any]) -> None:
         _warn_resume_deprecated("resume", "summary")
         self.summary = value
 
@@ -193,8 +193,8 @@ class Output:
 
     @staticmethod
     def _replace_splitters(
-        data: Dataset, mode: RenameEnum = RenameEnum.columns
-    ) -> Dataset:
+        data: Dataset | SmallDataset, mode: RenameEnum = RenameEnum.columns
+    ) -> Dataset | SmallDataset:
         if data.is_empty() or len(data.columns) == 0:
             return data
 
@@ -333,14 +333,15 @@ class ExperimentShell:
             # back into the caller's ExperimentData.
             data = data.copy()
 
-        if data.ds.backend_type == BackendsEnum.spark:
-            data = TypeCaster(
+        experiment_data = cast(ExperimentData, data)
+        if experiment_data.ds.backend_type == BackendsEnum.spark:
+            experiment_data = TypeCaster(
                 dtype={Decimal: float},
                 roles=[FeatureRole(), TargetRole()],
                 downcasting=False,
-            ).execute(data)
+            ).execute(experiment_data)
 
-        original_ds = data.ds
+        original_ds = experiment_data.ds
         manage_cache = self.auto_persist
         try:
             if manage_cache:
@@ -348,7 +349,7 @@ class ExperimentShell:
                     storage_level="MEMORY_AND_DISK",
                     action="none" if original_ds.is_persisted else "count",
                 )
-            result_experiment_data = self._experiment.execute(data)
+            result_experiment_data = self._experiment.execute(experiment_data)
             self._out.extract(result_experiment_data)
             return self._out
         finally:
