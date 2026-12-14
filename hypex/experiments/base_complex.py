@@ -59,7 +59,7 @@ class ExperimentWithReporter(Experiment):
             else datasets[0]
         )
 
-        data.analysis_tables[self.id] = cast(SmallDataset, combined)
+        data.analysis_tables[self.id] = combined
         return data
 
 
