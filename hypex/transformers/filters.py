@@ -189,8 +189,9 @@ class CorrFilter(Transformer):
     ) -> Dataset:
         target_cols = Adapter.to_list(target_cols)
         corr_space_cols = Adapter.to_list(corr_space_cols)
-        corr_data: Any = data[corr_space_cols]
-        corr_matrix = corr_data.corr(method=method, numeric_only=numeric_only)
+        corr_matrix = data[corr_space_cols].corr(
+            method=method, numeric_only=numeric_only
+        )
         pre_target_column = None
         if drop_policy == "corr":
             pre_target_columns = data.search_columns([PreTargetRole()])
