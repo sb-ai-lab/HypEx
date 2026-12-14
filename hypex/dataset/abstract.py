@@ -1086,7 +1086,7 @@ class DatasetBase:
         keys, and its values provide replacement labels. Missing mappings are
         represented as missing values.
         """
-        if not isinstance(labels, self.__class__):
+        if not isinstance(labels, DatasetBase):
             raise DataTypeError(type(labels))
         if type(labels._backend_data) is not type(self._backend_data):
             raise BackendTypeError(type(labels._backend_data), type(self._backend_data))
@@ -1108,6 +1108,38 @@ class DatasetBase:
             data=self._backend_data.map_index_values(
                 labels._backend_data, selected_columns
             ),
+        )
+
+    def join_by_index(self, keys: DatasetBase, column: str | None = None) -> Self:
+        """Join key values to the source index and return matching source rows.
+
+        This is an inner join: missing and null keys, null source labels, and
+        unmatched rows are omitted. Duplicate keys and duplicate source labels
+        produce all matching rows. The result is indexed by the key dataset's
+        index and retains the source column order and roles.
+
+        Args:
+            keys: Dataset containing join keys.
+            column: Key column. Required when ``keys`` has multiple columns;
+                inferred when it has exactly one column.
+
+        Returns:
+            A dataset containing matched source rows.
+        """
+        if not isinstance(keys, DatasetBase):
+            raise DataTypeError(type(keys))
+        if type(keys._backend_data) is not type(self._backend_data):
+            raise BackendTypeError(type(keys._backend_data), type(self._backend_data))
+        if column is None:
+            if len(keys.columns) != 1:
+                raise ValueError("The keys dataset must contain exactly one column.")
+            column = keys.columns[0]
+        if column not in keys.columns:
+            raise KeyError(column)
+
+        return self.__class__(
+            roles=deepcopy(self.roles),
+            data=self._backend_data.join_by_index(keys._backend_data, column),
         )
 
     def is_empty(self) -> bool:

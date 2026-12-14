@@ -51,8 +51,8 @@ The abstract base carrying the implementation. Notable groups of members:
 * **DataFrame-like API** — `__getitem__`, `loc` / `iloc` (via the inner `Locker` /
   `ILocker` dataclasses), `select`, `iselect`, `filter`, `drop`, `dropna`,
   `merge`, `append`, `add_column`, `rename`, `replace`, `sample`, `sort`,
-  `reset_index`, `astype`, `apply`, `map`, `map_index_values`, `unique`,
-  `value_counts`.
+  `reset_index`, `astype`, `apply`, `map`, `map_index_values`,
+  `join_by_index`, `unique`, `value_counts`.
 * **Statistics** — `mean`, `std`, `var`, `min`, `max`, `sum`, `count`, `mode`,
   `median`, `quantile`, `corr`, `cov`, `dot`, `agg`, `coefficient_of_variation`,
   `na_counts`, `isna`.
@@ -62,6 +62,12 @@ The abstract base carrying the implementation. Notable groups of members:
   `get_values` / `iget_values`.
 * **Spark cache control** — `persist(storage_level, action)`, `unpersist`,
   `is_persisted`, `get_storage_level`, `get_cache_info`. No-ops on pandas.
+
+`join_by_index(keys, column=None)` performs an inner join between the supplied key
+values and the source index. The result is indexed by the key dataset's index and
+retains the source columns and roles. Missing and null keys, null source labels,
+and unmatched rows are omitted; duplicate keys and source labels produce all
+matches.
 
 ### `Dataset` (`dataset.py`)
 
