@@ -82,28 +82,18 @@ class ABTest(ExperimentShell):
             multitest_method, ABNTestMethodsEnum
         ):
             multitest_method = ABNTestMethodsEnum(multitest_method)
-        if additional_tests:
-            if isinstance(additional_tests, list):
-                additional_tests = [
-                    ABTestTypesEnum(test) if isinstance(test, str) else test
-                    for test in additional_tests
-                ]
-            else:
-                additional_tests = (
-                    ABTestTypesEnum(additional_tests)
-                    if isinstance(additional_tests, str)
-                    else additional_tests
-                )
         additional_tests = (
             additional_tests
             if isinstance(additional_tests, list)
             else [additional_tests]
         )
-        for test_name in additional_tests:
-            test_value = (
-                test_name.value if isinstance(test_name, ABTestTypesEnum) else test_name
-            )
-            on_role_executors.append(test_mapping[test_value])
+        if additional_tests:
+            normalized_tests = [
+                ABTestTypesEnum(test) if isinstance(test, str) else test
+                for test in additional_tests
+            ]
+            for test_name in normalized_tests:
+                on_role_executors.append(test_mapping[test_name.value])
 
         # Build base executors list
         executors: list[Executor] = [

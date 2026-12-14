@@ -239,7 +239,7 @@ class MatchingOutput(Output):
         matched_data = mapping_ds.merge(
             ds_reset,
             left_on="_hypex_lookup",
-            right_on=cast(str, idx_col),
+            right_on=idx_col,
             how="left",
         )
 
@@ -296,9 +296,7 @@ class MatchingOutput(Output):
             )
 
         # Look up matched rows from the original dataset by label.
-        matched_data = cast(
-            "Dataset | SmallDataset", experiment_data.ds.loc[valid_lookups]
-        )
+        matched_data = experiment_data.ds.loc[valid_lookups]
 
         # Set index to positional indices so the subsequent
         # merge(left_index=True, right_index=True) aligns correctly.
@@ -532,10 +530,7 @@ class MatchingOutput(Output):
                 session=experiment_data.ds.session,
             )
         if not self.full_data.is_empty():
-            self.full_data = cast(
-                "Dataset | SmallDataset",
-                self.full_data.set_index(index_field, drop=False),
-            )
+            self.full_data = self.full_data.set_index(index_field, drop=False)
 
     def extract(self, experiment_data: ExperimentData) -> None:
         """Extract and format all matching results from experiment data.
@@ -608,7 +603,7 @@ class MatchingOutput(Output):
             )
             logger.debug("Skipping full_data extraction (extract_full_data=False).")
         self._restore_index_role(experiment_data)
-        summary = cast("Dataset | SmallDataset", self.summary)
+        summary = self.summary
         summary.raw_data = summary.raw_data.round(4)
 
     def _effect_rows(self) -> list[dict[str, Any]]:
