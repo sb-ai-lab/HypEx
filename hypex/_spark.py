@@ -2,6 +2,38 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+ps: Any
+spark: Any
+F: Any
+RDD: Any
+Broadcast: Any
+SparkConf: Any
+SparkFiles: Any
+StorageLevel: Any
+StringIndexer: Any
+VectorAssembler: Any
+LinearRegression: Any
+PandasNotImplementedError: Any
+SparkDF: Any
+SparkSession: Any
+ArrayType: Any
+BooleanType: Any
+ByteType: Any
+DataType: Any
+DateType: Any
+DecimalType: Any
+DoubleType: Any
+FloatType: Any
+IntegerType: Any
+LongType: Any
+ShortType: Any
+StringType: Any
+StructField: Any
+StructType: Any
+TimestampType: Any
+
 PYSPARK_INSTALL_MESSAGE = (
     'Spark support requires PySpark. Install it with pip install "hypex[spark]".'
 )

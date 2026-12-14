@@ -200,6 +200,7 @@ class HypExLogger:
             exclude_set = set(exclude or [])
 
             for attr_name, attr_value in vars(cls).items():
+                wrapped_func: Callable[..., Any]
                 if attr_name in exclude_set:
                     continue
 
@@ -316,7 +317,7 @@ class HypExLogger:
 
         try:
             sc = spark_session.sparkContext
-            tracker = sc.statusTracker()
+            tracker: Any = sc.statusTracker()
             job_ids = tracker.getActiveJobIds()
 
             if not job_ids:
