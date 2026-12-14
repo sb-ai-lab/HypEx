@@ -281,7 +281,7 @@ def test_match_pandas_all_unmatched_returns_empty(matched_data) -> None:
         data=pd.DataFrame({"i": [-1, -1]}),
         backend=BackendsEnum.pandas,
     )
-    matched = data.ds.lookup_by_index(t_indexes, "i")
+    matched = data.ds.join_by_index(t_indexes, "i")
     assert matched.is_empty()
 
 

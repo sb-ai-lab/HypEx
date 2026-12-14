@@ -1392,15 +1392,11 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
 
         return self._wrap_result(result)
 
-    def lookup_by_index(
-        self, keys: Any, column: str, source_index_column: str | None
-    ) -> Any:
+    def join_by_index(self, keys: Any, column: str) -> Any:
         reserved = set(self.data.columns) | set(keys.data.columns)
         position_name = _temporary_name("__hypex_pos", reserved)
         lookup_name = _temporary_name("__hypex_lookup", reserved)
-        source_name = source_index_column or _temporary_name(
-            "__hypex_source_lookup", reserved
-        )
+        source_name = _temporary_name("__hypex_source_lookup", reserved)
 
         keys_data = keys.data.copy()
         keys_data = keys_data[keys_data[column].notna()]
@@ -1410,12 +1406,9 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
             columns={column: lookup_name}
         )
 
-        if source_index_column is None:
-            source_data = self.data.copy()
-            source_data.index.name = source_name
-            source = source_data.reset_index()
-        else:
-            source = self.data
+        source_data = self.data.copy()
+        source_data.index.name = source_name
+        source = source_data.reset_index()
         source = source[source[source_name].notna()]
 
         matched = mapping.merge(

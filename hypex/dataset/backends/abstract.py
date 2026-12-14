@@ -707,10 +707,8 @@ class DatasetBackendCalc(DatasetBackendNavigation, ABC):
         raise AbstractMethodError
 
     @abstractmethod
-    def lookup_by_index(
-        self, keys: Any, column: str, source_index_column: str | None
-    ) -> Any:
-        """Look up rows by key values and index the result by the keys' index."""
+    def join_by_index(self, keys: Any, column: str) -> Any:
+        """Join key values to the source index and use the keys' index for the result."""
         raise AbstractMethodError
 
     @abstractmethod

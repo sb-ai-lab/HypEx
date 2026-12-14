@@ -1110,24 +1110,18 @@ class DatasetBase:
             ),
         )
 
-    def lookup_by_index(
-        self,
-        keys: DatasetBase,
-        column: str | None = None,
-        source_index_column: str | None = None,
-    ) -> Self:
-        """Look up source rows by key values.
+    def join_by_index(self, keys: DatasetBase, column: str | None = None) -> Self:
+        """Join key values to the source index and return matching source rows.
 
-        Missing and null keys are omitted. Duplicate keys and duplicate source
-        labels produce all matching rows. The result is indexed by the key
-        dataset's index and retains the source column order and roles.
+        This is an inner join: missing and null keys, null source labels, and
+        unmatched rows are omitted. Duplicate keys and duplicate source labels
+        produce all matching rows. The result is indexed by the key dataset's
+        index and retains the source column order and roles.
 
         Args:
-            keys: Dataset containing lookup keys.
+            keys: Dataset containing join keys.
             column: Key column. Required when ``keys`` has multiple columns;
                 inferred when it has exactly one column.
-            source_index_column: Optional source column to use instead of its index.
-                The column is removed from the result after lookup.
 
         Returns:
             A dataset containing matched source rows.
@@ -1142,16 +1136,10 @@ class DatasetBase:
             column = keys.columns[0]
         if column not in keys.columns:
             raise KeyError(column)
-        if source_index_column is not None and source_index_column not in self.columns:
-            raise KeyError(source_index_column)
 
-        new_roles = deepcopy(self.roles)
-        new_roles.pop(source_index_column, None)
         return self.__class__(
-            roles=new_roles,
-            data=self._backend_data.lookup_by_index(
-                keys._backend_data, column, source_index_column
-            ),
+            roles=deepcopy(self.roles),
+            data=self._backend_data.join_by_index(keys._backend_data, column),
         )
 
     def is_empty(self) -> bool:

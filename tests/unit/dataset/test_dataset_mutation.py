@@ -177,26 +177,20 @@ def test_map_index_values_requires_single_label_column(make_dataset) -> None:
         data.map_index_values(labels)
 
 
-def test_lookup_by_index_uses_key_positions(make_dataset) -> None:
+def test_join_by_index_preserves_key_index(make_dataset) -> None:
     source = make_dataset(pd.DataFrame({"x": [10.0, 20.0, 30.0]}), {"x": FeatureRole()})
     keys = make_dataset(pd.DataFrame({"lookup": [2, -1, 0]}), {"lookup": FeatureRole()})
 
-    result = source.lookup_by_index(keys)
-    original_columns = set(source.columns)
-    reset = source.reset_index(drop=False)
-    index_column = next(c for c in reset.columns if c not in original_columns)
-    prepared = reset.lookup_by_index(keys, source_index_column=index_column)
+    result = source.join_by_index(keys)
+    frame = result.raw_data
+    frame = frame.to_pandas() if hasattr(frame, "to_pandas") else frame
+    frame = frame.sort_index()
 
-    for output in (result, prepared):
-        frame = output.raw_data
-        frame = frame.to_pandas() if hasattr(frame, "to_pandas") else frame
-        frame = frame.sort_index()
-        assert frame.index.tolist() == [0, 2]
-        assert frame["x"].tolist() == [30.0, 10.0]
-    assert index_column not in prepared.columns
+    assert frame.index.tolist() == [0, 2]
+    assert frame["x"].tolist() == [30.0, 10.0]
 
 
-def test_lookup_by_index_supports_duplicates_and_omits_null_keys(make_dataset) -> None:
+def test_join_by_index_supports_duplicates_and_omits_null_keys(make_dataset) -> None:
     source = make_dataset(pd.DataFrame({"x": [10.0, 20.0, 30.0]}), {"x": FeatureRole()})
     source.index = ["dup", "dup", "other"]
     keys = make_dataset(
@@ -206,7 +200,7 @@ def test_lookup_by_index_supports_duplicates_and_omits_null_keys(make_dataset) -
     keys.index = ["first", "null", "missing", "second"]
     keys.raw_data.index.name = "key_id"
 
-    result = source.lookup_by_index(keys)
+    result = source.join_by_index(keys)
     frame = result.raw_data
     frame = frame.to_pandas() if hasattr(frame, "to_pandas") else frame
     actual = sorted((index, row["x"]) for index, row in frame.iterrows())
@@ -217,14 +211,14 @@ def test_lookup_by_index_supports_duplicates_and_omits_null_keys(make_dataset) -
     assert keys.raw_data.index.name == "key_id"
 
 
-def test_lookup_by_index_omits_nan_keys_and_source_labels(make_dataset) -> None:
+def test_join_by_index_omits_nan_keys_and_source_labels(make_dataset) -> None:
     source = make_dataset(pd.DataFrame({"x": [10.0, 20.0, 30.0]}), {"x": FeatureRole()})
     source.index = [1.0, np.nan, 2.0]
     keys = make_dataset(
         pd.DataFrame({"lookup": [np.nan, 2.0]}), {"lookup": FeatureRole()}
     )
 
-    result = source.lookup_by_index(keys)
+    result = source.join_by_index(keys)
     frame = result.raw_data
     frame = frame.to_pandas() if hasattr(frame, "to_pandas") else frame
 
@@ -233,7 +227,7 @@ def test_lookup_by_index_omits_nan_keys_and_source_labels(make_dataset) -> None:
 
 
 @pytest.mark.spark
-def test_spark_lookup_omits_native_nan_keys_and_source_labels(spark_session) -> None:
+def test_spark_join_omits_native_nan_keys_and_source_labels(spark_session) -> None:
     source_data = spark_session.createDataFrame(
         [(1.0, 10.0), (float("nan"), 20.0), (2.0, 30.0)],
         "source_id double, x double",
@@ -250,15 +244,11 @@ def test_spark_lookup_omits_native_nan_keys_and_source_labels(spark_session) -> 
         roles={"lookup": FeatureRole()}, data=keys_data, session=spark_session
     )
 
-    results = [
-        source.lookup_by_index(keys, source_index_column="source_id"),
-        source.set_index("source_id", drop=True).lookup_by_index(keys),
-    ]
-    for result in results:
-        assert result.raw_data.to_pandas()["x"].tolist() == [30.0]
+    result = source.set_index("source_id", drop=True).join_by_index(keys)
+    assert result.raw_data.to_pandas()["x"].tolist() == [30.0]
 
 
-def test_lookup_by_index_avoids_temporary_column_collisions(make_dataset) -> None:
+def test_join_by_index_avoids_temporary_column_collisions(make_dataset) -> None:
     roles = {
         "__hypex_pos": FeatureRole(),
         "__hypex_lookup": FeatureRole(),
@@ -283,7 +273,7 @@ def test_lookup_by_index_avoids_temporary_column_collisions(make_dataset) -> Non
         },
     )
 
-    result = source.lookup_by_index(keys, "lookup")
+    result = source.join_by_index(keys, "lookup")
     frame = result.raw_data
     frame = frame.to_pandas() if hasattr(frame, "to_pandas") else frame
     frame = frame.sort_index()

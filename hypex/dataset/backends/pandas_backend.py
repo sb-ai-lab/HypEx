@@ -1233,9 +1233,7 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
             )
         return self._wrap_result(result)
 
-    def lookup_by_index(
-        self, keys: Any, column: str, source_index_column: str | None
-    ) -> Any:
+    def join_by_index(self, keys: Any, column: str) -> Any:
         reserved = set(self.data.columns) | set(keys.data.columns)
         lookup_name = _temporary_name("__hypex_lookup", reserved)
         position_name = _temporary_name("__hypex_pos", reserved)
@@ -1253,14 +1251,10 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
             }
         )
 
-        source_labels = (
-            self.data.index
-            if source_index_column is None
-            else pd.Index(self.data[source_index_column])
-        )
+        source_labels = self.data.index
         valid_source = ~source_labels.isna()
         source_positions = np.flatnonzero(valid_source)
-        source = self.data.iloc[source_positions].copy()
+        source = self.data.iloc[source_positions].copy(deep=False)
         source[source_name] = source_labels[valid_source]
         source[source_order_name] = source_positions
 
@@ -1280,8 +1274,6 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
                 source_order_name,
             ]
         )
-        if source_index_column is not None:
-            result = result.drop(columns=[source_index_column])
         result.index = pd.Index(
             matched[position_name].to_numpy(), name=keys.data.index.name
         )

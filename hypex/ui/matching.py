@@ -62,7 +62,7 @@ class MatchingOutput(Output):
     def _extract_full_data(
         self, experiment_data: ExperimentData, indexes: Dataset
     ) -> None:
-        """Build full matched data and aligned indexes through Dataset lookups."""
+        """Build full matched data and aligned indexes through Dataset joins."""
         backend = experiment_data.ds.backend_type
         if indexes.backend_type != backend:
             indexes = indexes.to_backend(
@@ -84,7 +84,7 @@ class MatchingOutput(Output):
             t_indexes = indexes.iloc[:, i]
             col_name = t_indexes.columns[0]
             lookup_indexes = t_indexes[t_indexes[col_name] != -1]
-            matched_data = experiment_data.ds.lookup_by_index(lookup_indexes, col_name)
+            matched_data = experiment_data.ds.join_by_index(lookup_indexes, col_name)
             matched_data = matched_data.rename(
                 {col: f"{col}_matched_{i}" for col in matched_data.columns}
             )
