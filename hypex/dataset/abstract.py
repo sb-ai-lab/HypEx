@@ -1380,10 +1380,7 @@ class DatasetBase:
         return self._from_derived_backend(
             roles=other.roles if isinstance(other, self.__class__) else {},
             data=self.backend_data.dot(
-                cast(
-                    Any,
-                    other.backend_data if isinstance(other, self.__class__) else other,
-                )
+                other.backend_data if isinstance(other, self.__class__) else other
             ),
         )
 

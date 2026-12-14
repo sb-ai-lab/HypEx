@@ -14,6 +14,7 @@ from ...utils import AbstractMethodError, BackendsEnum, FromDictTypes
 
 
 class DatasetBackendNavigation(ABC):
+    data: Any
     """Abstract interface for dataset navigation and basic I/O.
 
     Subclasses must implement the abstract methods to provide backend-specific

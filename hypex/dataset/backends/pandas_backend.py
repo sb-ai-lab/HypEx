@@ -36,9 +36,6 @@ from .abstract import DatasetBackendCalc, DatasetBackendNavigation
 
 class PandasNavigation(DatasetBackendNavigation):
     @overload
-    def _wrap_result(self, result: pd.DataFrame, wrap_series: bool = False) -> Self: ...
-
-    @overload
     def _wrap_result(self, result: pd.Series, wrap_series: Literal[True]) -> Self: ...
 
     @overload
@@ -47,7 +44,7 @@ class PandasNavigation(DatasetBackendNavigation):
     ) -> pd.Series: ...
 
     @overload
-    def _wrap_result(self, result: Any, wrap_series: bool = False) -> Any: ...
+    def _wrap_result(self, result: pd.DataFrame, wrap_series: bool = False) -> Self: ...
 
     def _wrap_result(
         self, result: pd.DataFrame | pd.Series | Any, wrap_series: bool = False
@@ -803,8 +800,8 @@ class PandasNavigation(DatasetBackendNavigation):
             self: Returns self for method chaining.
         """
         self.data = pd.DataFrame(
-            index=cast(Any, index) if index is not None else None,
-            columns=cast(Any, columns) if columns is not None else None,
+            index=index,
+            columns=columns,
         )
         return self
 
@@ -1050,9 +1047,7 @@ class PandasNavigation(DatasetBackendNavigation):
             pd.DataFrame: Concatenated DataFrame.
         """
         other = Adapter.to_list(other)
-        new_data = pd.concat(
-            [self.data] + [d.data for d in other], axis=cast(Literal[0, 1], axis)
-        )
+        new_data = pd.concat([self.data] + [d.data for d in other], axis=axis)
         if reset_index:
             new_data = new_data.reset_index(drop=True)
         return new_data
@@ -1158,7 +1153,7 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
             result = result.to_frame()
         if result.shape == (1, 1):
             value = result.loc[result.index[0], result.columns[0]]
-            return float("nan") if value is None else cast(ScalarType, value)
+            return float("nan") if value is None else value
         return result if isinstance(result, pd.DataFrame) else pd.DataFrame(result)
 
     def __init__(
