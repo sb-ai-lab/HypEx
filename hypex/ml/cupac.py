@@ -345,6 +345,7 @@ class CUPACExecutor(MLExecutor):
             Data with CUPAC-adjusted targets and variance reduction reports.
         """
         self._validate_models()
+        assert self.cupac_models is not None
 
         # ── BUGFIX: remove CUPAC columns from a previous run on the
         #    same Dataset object.  CUPACExecutor is not a transformer,
@@ -362,7 +363,6 @@ class CUPACExecutor(MLExecutor):
         # ──────────────────────────────────────────────────────────────
 
         cupac_data = self._prepare_data(data)
-        models = Adapter.to_list(self.cupac_models)
 
         for target, target_data in cupac_data.items():
             X_train_feature_names = [column[0] for column in target_data["X_train"]]
@@ -373,7 +373,7 @@ class CUPACExecutor(MLExecutor):
             best_var_red: float | None = None
             best_feature_importances: dict[str, float] | None = None
 
-            for model in models:
+            for model in self.cupac_models:
                 var_red, fold_importances = self.calc(
                     mode="kfold_fit",
                     model=model,
