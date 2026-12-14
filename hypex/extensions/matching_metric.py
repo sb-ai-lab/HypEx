@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -105,7 +105,7 @@ class MatchingMetricsExtension(Extension):
             data=data, neighbors_cols=neighbors_cols, numeric_cols=self.target_field
         )
         matched_data = self.result_to_dataset(matched_data, {}, small=False)
-        matched_data = cast(Dataset, matched_data.set_index("initial_index"))
+        matched_data = matched_data.set_index("initial_index")
         matched_data.index.name = None
 
         return matched_data
@@ -189,7 +189,7 @@ class MatchingMetricsExtension(Extension):
             Dataset,
             SmallDataset.from_dict({"value": [x]}, roles={"value": InfoRole()}),
         )
-        result = cast(Dataset, NormCDF().calc(input_data))
+        result = NormCDF().calc(input_data)
         return result.get_values()[0][0]
 
     def _calc_metrics(
@@ -430,9 +430,7 @@ class PandasMatchingMetricsExtension(MatchingMetricsExtension):
         new_target_vals = new_data[self.new_target_field].values
         bias_vals = new_data[self.bias_field].values
 
-        valid_mask = np.isfinite(cast(Any, new_target_vals)) & np.isfinite(
-            cast(Any, bias_vals)
-        )
+        valid_mask = np.isfinite(new_target_vals) & np.isfinite(bias_vals)
 
         n_excluded = int((~valid_mask).sum())
         if n_excluded > 0:

@@ -642,11 +642,11 @@ def _crossover_search(
 
     n_neighbors = bc_n_neighbors.value
     control_data = np.ascontiguousarray(
-        np.vstack(list(control_df["_features"].to_numpy()))
+        np.vstack(control_df["_features"].to_numpy())
     ).astype(np.float32)
-    test_data = np.ascontiguousarray(
-        np.vstack(list(test_df["_features"].to_numpy()))
-    ).astype(np.float32)
+    test_data = np.ascontiguousarray(np.vstack(test_df["_features"].to_numpy())).astype(
+        np.float32
+    )
 
     quantizer = faiss.IndexFlatL2(control_data.shape[1])
     quantizer.add(control_data)
@@ -1043,9 +1043,7 @@ class SparkFaissExtension(FaissExtension):
             for pdf in it:
                 # Ensure features are contiguous in memory
                 # vstack does not guarantee this
-                features = np.ascontiguousarray(
-                    np.vstack(list(pdf["_features"].to_numpy()))
-                )
+                features = np.ascontiguousarray(np.vstack(pdf["_features"].to_numpy()))
                 _, row_cluster = cluster_index.search(features, 1)
 
                 output = pdf.loc[:, ["index", "_features"]].copy()
@@ -1314,7 +1312,7 @@ class SparkFaissExtension(FaissExtension):
         Returns:
             Dataset: The persisted result dataset.
         """
-        result = cast(Dataset, result.set_index("index"))
+        result = result.set_index("index")
         result.index.name = None
         result.persist(storage_level=storage_level, action="count")
         result.checkpoint(eager=True)
@@ -1467,9 +1465,7 @@ class SparkFaissExtension(FaissExtension):
             quantizer.add(clusters)
 
             for pdf in it:
-                features = np.ascontiguousarray(
-                    np.vstack(list(pdf["_features"].to_numpy()))
-                )
+                features = np.ascontiguousarray(np.vstack(pdf["_features"].to_numpy()))
                 _, c_ids = quantizer.search(features, clusters_search)
 
                 output = pdf.loc[:, ["index", "_features"]]
@@ -1788,4 +1784,4 @@ def get_executor_cache() -> CachingIndex:
     """
     if not hasattr(builtins, "_faiss_index_cache"):
         setattr(builtins, "_faiss_index_cache", CachingIndex())
-    return cast(CachingIndex, getattr(builtins, "_faiss_index_cache"))
+    return getattr(builtins, "_faiss_index_cache")
