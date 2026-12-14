@@ -280,13 +280,10 @@ class CUPACExecutor(MLExecutor):
         )
 
     def predict(self, model: Any, X: Dataset) -> Dataset:
-        return cast(
-            Dataset,
-            self.extension.calc(
-                data=X,
-                mode="predict",
-                model=model,
-            ),
+        return self.extension.calc(
+            data=X,
+            mode="predict",
+            model=model,
         )
 
     @staticmethod

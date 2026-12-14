@@ -116,9 +116,7 @@ class SmallDataset(DatasetBase):
                             new_roles[str(k)] = v
                     else:
                         new_roles[k] = v
-                roles = cast(
-                    "dict[ABCRole, list[str] | str] | dict[str, ABCRole]", new_roles
-                )
+                roles = new_roles
 
         if isinstance(data, pd.Series):
             if data.name is None:
@@ -163,7 +161,7 @@ class SmallDataset(DatasetBase):
         if isinstance(data, dict) and "data" in data:
             payload = data
         elif isinstance(data, dict):
-            payload = cast(FromDictTypes, {"data": data})
+            payload = {"data": data}
         else:
             payload = data
         return SmallDataset(data=payload, roles=roles)
@@ -309,7 +307,7 @@ class DatasetAdapter(Adapter):
         )
         columns: list[Any] = [next(iter(roles.keys()))] if len(roles) > 0 else [0]
         result = Dataset(
-            roles=cast("dict[str, ABCRole]", dataset_roles),
+            roles=dataset_roles,
             data=pd.DataFrame(data=data, columns=columns),
         )
         return result

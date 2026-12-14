@@ -316,13 +316,10 @@ class DatasetBase:
                 self._backend_data = PandasDataset(data)
 
         self.default_role = default_role
+        parsed_roles: dict[str, ABCRole]
         if roles is None:
             inherited_roles = getattr(data, "roles", None)
-            parsed_roles = (
-                cast("dict[str, ABCRole]", inherited_roles)
-                if inherited_roles is not None
-                else {}
-            )
+            parsed_roles = inherited_roles if inherited_roles is not None else {}
         else:
             parsed_roles = (
                 self._parse_roles(roles)

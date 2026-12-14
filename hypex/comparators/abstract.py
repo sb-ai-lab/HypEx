@@ -348,18 +348,12 @@ class GroupsComparator(BaseComparator, ABC):
 
         baseline_data = [
             (key, ds[[baseline_col]])
-            for key, ds in cast(
-                "list[tuple[str, Dataset]]",
-                baseline_field_data.groupby(by=group_field_data.columns),
-            )
+            for key, ds in baseline_field_data.groupby(by=group_field_data.columns)
         ]
         compared_data = cls._split_ds_into_columns(
             [
                 (key, ds[target_cols])
-                for key, ds in cast(
-                    "list[tuple[str, Dataset]]",
-                    target_fields_data.groupby(by=group_field_data.columns),
-                )
+                for key, ds in target_fields_data.groupby(by=group_field_data.columns)
             ]
         )
         return baseline_data, compared_data
