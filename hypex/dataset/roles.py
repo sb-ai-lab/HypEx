@@ -160,12 +160,14 @@ class DisabledRole(ABCRole):
 
     _role_name: RoleNameType = "Disable"
 
-    def __init__(self, initial_role: ABCRole | None = None, data_type=None):
+    def __init__(
+        self, initial_role: ABCRole | None = None, data_type: type | None = None
+    ):
         super().__init__(initial_role.data_type if initial_role else data_type)
         self._initial_role = initial_role
 
     @property
-    def initial_role(self):
+    def initial_role(self) -> ABCRole | None:
         return self._initial_role
 
 

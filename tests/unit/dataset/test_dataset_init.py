@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pandas as pd
 import pytest
 
@@ -49,6 +51,15 @@ def test_init_from_other_dataset(make_dataset) -> None:
 
     assert len(clone) == len(source)
     assert list(clone.columns) == list(source.columns)
+
+
+def test_init_inherits_roles_from_compatible_data() -> None:
+    class RoleFrame(pd.DataFrame):
+        roles: ClassVar = {"x": FeatureRole()}
+
+    ds = Dataset(roles=None, data=RoleFrame({"x": [1, 2]}))
+
+    assert isinstance(ds.roles["x"], FeatureRole)
 
 
 @pytest.mark.parametrize("bad_roles", [42, "roles", [1, 2]])
