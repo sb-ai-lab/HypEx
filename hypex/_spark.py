@@ -2,6 +2,38 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+ps: Any
+spark: Any
+F: Any
+RDD: Any
+Broadcast: Any
+SparkConf: Any
+SparkFiles: Any
+StorageLevel: Any
+StringIndexer: Any
+VectorAssembler: Any
+LinearRegression: Any
+PandasNotImplementedError: Any
+SparkDF: Any
+SparkSession: Any
+ArrayType: Any
+BooleanType: Any
+ByteType: Any
+DataType: Any
+DateType: Any
+DecimalType: Any
+DoubleType: Any
+FloatType: Any
+IntegerType: Any
+LongType: Any
+ShortType: Any
+StringType: Any
+StructField: Any
+StructType: Any
+TimestampType: Any
+
 PYSPARK_INSTALL_MESSAGE = (
     'Spark support requires PySpark. Install it with pip install "hypex[spark]".'
 )
@@ -69,9 +101,9 @@ except ModuleNotFoundError as exc:
     StructField = None
     StructType = None
     TimestampType = None
-    SPARK_SQL_DATAFRAME_TYPES = ()
-    PANDAS_ON_SPARK_DATAFRAME_TYPES = ()
-    SPARK_SERIES_TYPES = ()
+    SPARK_SQL_DATAFRAME_TYPES: tuple[type, ...] = ()
+    PANDAS_ON_SPARK_DATAFRAME_TYPES: tuple[type, ...] = ()
+    SPARK_SERIES_TYPES: tuple[type, ...] = ()
 else:
     PYSPARK_AVAILABLE = True
     SPARK_SQL_DATAFRAME_TYPES = (SparkDF,)

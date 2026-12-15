@@ -246,9 +246,7 @@ class DatasetAdapter(Adapter):
                 raise InvalidArgumentError("roles", "dict[str, ABCRole]")
             return DatasetAdapter.list_to_dataset(data, roles, small)
         elif isinstance(data, np.ndarray):
-            return DatasetAdapter.ndarray_to_dataset(
-                data, cast("dict[str, ABCRole]", roles), small
-            )
+            return DatasetAdapter.ndarray_to_dataset(data, roles, small)
         elif isinstance(data, (str, int, float, bool)):
             return DatasetAdapter.value_to_dataset(data, roles, small)
         elif isinstance(data, Dataset):
