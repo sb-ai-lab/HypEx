@@ -76,7 +76,7 @@ class GroupDifference(StatsComparator):
         return NUMBER_TYPES_LIST
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -199,7 +199,7 @@ class GroupSizes(StatsComparator):
         )
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -257,7 +257,7 @@ class PSI(Comparator):
         upper = max(data_max, test_max)
 
         edges = np.linspace(lower, upper, NUM_OF_BUCKETS + 1)
-        epsilon = np.finfo(float).eps
+        epsilon: float = float(np.finfo(float).eps)
         psi = 0.0
         for i, (left, right) in enumerate(zip(edges[:-1], edges[1:])):
             data_bin = data_column >= left
@@ -270,8 +270,12 @@ class PSI(Comparator):
                 test_bin = test_bin & (test_data_column < right)
             data_count = data_bin.astype({data_bin.columns[0]: int}).sum()
             test_count = test_bin.astype({test_bin.columns[0]: int}).sum()
-            data_ratio = max(float(data_count) / len(data), epsilon)
-            test_ratio = max(float(test_count) / len(test_data), epsilon)
+            data_ratio = float(data_count) / len(data)
+            test_ratio = float(test_count) / len(test_data)
+            if data_ratio < epsilon:
+                data_ratio = epsilon
+            if test_ratio < epsilon:
+                test_ratio = epsilon
             psi += (test_ratio - data_ratio) * np.log(test_ratio / data_ratio)
         return {"PSI": psi}
 
