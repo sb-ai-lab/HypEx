@@ -128,7 +128,7 @@ class MinSampleSize(Calculator):
     ) -> list[float]:
         vars_: list[float] = []
         for _, ds in grouping_data:
-            vars_.append(float(ds[target_field].var()))
+            vars_.append(float(cast(float, ds[target_field].var())))
         return vars_
 
     # This stateless algorithm does not require the calculator's dataset argument.

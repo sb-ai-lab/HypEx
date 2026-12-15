@@ -303,5 +303,8 @@ class OutliersFilter(Transformer):
             upper_percentile=self.upper_percentile,
         )
         result = data.copy(data=t_ds)
-        result.additional_fields = result.additional_fields.filter(t_ds.index, axis=0)
+        # Preserve the legacy assignment to the read-only compatibility view.
+        result.additional_fields = result.additional_fields.filter(  # type: ignore[misc]
+            t_ds.index, axis=0
+        )
         return result

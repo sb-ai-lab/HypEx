@@ -65,18 +65,25 @@ class BaseComparator(Calculator):
         tmp_role = (
             True if data.ds.tmp_roles or data.additional_fields.tmp_roles else False
         )
-        group_field_data = data.field_data_search(roles=self.grouping_role)
-
-        target_fields_data = data.field_data_search(
-            roles=(
-                (TempTargetRole() if data.ds.tmp_roles else AdditionalTargetRole())
-                if tmp_role
-                else self.target_roles
-            ),
-            tmp_role=tmp_role,
-            search_types=self.search_types,
+        group_field_data = cast(
+            Dataset, data.field_data_search(roles=self.grouping_role)
         )
-        baseline_field_data = data.field_data_search(roles=self.baseline_role)
+
+        target_fields_data = cast(
+            Dataset,
+            data.field_data_search(
+                roles=(
+                    (TempTargetRole() if data.ds.tmp_roles else AdditionalTargetRole())
+                    if tmp_role
+                    else self.target_roles
+                ),
+                tmp_role=tmp_role,
+                search_types=self.search_types,
+            ),
+        )
+        baseline_field_data = cast(
+            Dataset, data.field_data_search(roles=self.baseline_role)
+        )
         return {
             "group_field": group_field_data,
             "target_fields": target_fields_data,

@@ -299,6 +299,7 @@ class CUPACExecutor(MLExecutor):
         res_dataset = None
         column_counter = 0
         for column in cupac_data_slice:
+            col_data: Dataset | SmallDataset | None
             if len(column) == 1:
                 col_data = data.ds[column[0]]
             else:
@@ -314,6 +315,7 @@ class CUPACExecutor(MLExecutor):
                         )
                 col_data = res_lag_column
 
+            col_data = cast(Dataset, col_data)
             standard_col_name = f"{column_counter}"
             col_data = col_data.rename(
                 {next(iter(col_data.columns)): standard_col_name}

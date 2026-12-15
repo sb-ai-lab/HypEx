@@ -906,7 +906,9 @@ class StatsUTest(StatsHypothesisTesting):
         """
         from ..extensions.stats_hypothesis_testing import StatsKSTestExtension
 
-        subset = data.ds[[group_col, *target_cols]].dropna(subset=[group_col])
+        subset = cast(
+            Dataset, data.ds[[group_col, *target_cols]].dropna(subset=[group_col])
+        )
         ext = StatsKSTestExtension(n_bins=self.n_bins, reliability=self.reliability)
         all_group_stats = ext.calc(
             data=subset,
