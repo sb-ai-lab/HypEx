@@ -239,7 +239,7 @@ class MatchingOutput(Output):
         matched_data = mapping_ds.merge(
             ds_reset,
             left_on="_hypex_lookup",
-            right_on=idx_col,
+            right_on=cast(str, idx_col),
             how="left",
         )
 

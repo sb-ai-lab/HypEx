@@ -223,7 +223,7 @@ class PandasChi2TestExtension(GroupChi2TestExtension):
                 DatasetAdapter.to_dataset(
                     {
                         cat_col: ["other"],
-                        "count": [int(mini_counts["count"].sum())],
+                        "count": [int(cast(float, mini_counts["count"].sum()))],
                     },
                     roles=new_roles,
                     small=False,
