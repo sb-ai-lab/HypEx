@@ -21,7 +21,7 @@ import os
 import time
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Literal, TypeVar
 
 F = TypeVar("F", bound=Callable[..., Any])
 C = TypeVar("C", bound=type)
@@ -172,7 +172,7 @@ class HypExLogger:
             return wrapper  # type: ignore
 
         if func is None:
-            return decorator  # type: ignore
+            return decorator
         return decorator(func)
 
     def log_methods(
@@ -200,6 +200,7 @@ class HypExLogger:
             exclude_set = set(exclude or [])
 
             for attr_name, attr_value in vars(cls).items():
+                wrapped_func: Callable[..., Any]
                 if attr_name in exclude_set:
                     continue
 
@@ -316,7 +317,7 @@ class HypExLogger:
 
         try:
             sc = spark_session.sparkContext
-            tracker = sc.statusTracker()
+            tracker: Any = sc.statusTracker()
             job_ids = tracker.getActiveJobIds()
 
             if not job_ids:
@@ -415,7 +416,7 @@ class ProcessContext:
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
         exc_tb: Any,
-    ) -> bool:
+    ) -> Literal[False]:
         elapsed = time.perf_counter() - self._start_time
 
         if exc_type:
