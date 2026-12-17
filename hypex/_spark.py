@@ -5,7 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 __all__ = [
+    "PANDAS_ON_SPARK_DATAFRAME_TYPES",
+    "PYSPARK_AVAILABLE",
+    "PYSPARK_INSTALL_MESSAGE",
     "RDD",
+    "SPARK_DATAFRAME_TYPES",
+    "SPARK_SERIES_TYPES",
+    "SPARK_SQL_DATAFRAME_TYPES",
     "ArrayType",
     "BooleanType",
     "Broadcast",
@@ -33,6 +39,7 @@ __all__ = [
     "TimestampType",
     "VectorAssembler",
     "ps",
+    "require_pyspark",
     "spark",
 ]
 
