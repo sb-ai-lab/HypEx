@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import math
 from math import sqrt
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, cast
 
 import numpy as np
-from scipy.stats import chi2_contingency, kstwobign, norm  # type: ignore
-from scipy.stats import t as t_dist  # type: ignore
+from scipy.stats import chi2_contingency, kstwobign, norm
+from scipy.stats import t as t_dist
 
 from ..dataset import ABCRole, Dataset, DatasetAdapter, ExperimentData, SmallDataset
 from ..dataset.backends import SparkDataset
@@ -81,7 +81,7 @@ class StatsTTest(StatsHypothesisTesting):
         return NUMBER_TYPES_LIST
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -286,10 +286,10 @@ class StatsChi2Test(StatsHypothesisTesting):
         Returns:
             List of categorical types supported by the chi-squared test.
         """
-        return CATEGORICAL_TYPES_LIST
+        return cast("list[type]", CATEGORICAL_TYPES_LIST)
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -325,7 +325,7 @@ class StatsChi2Test(StatsHypothesisTesting):
             # Only one category → no difference → pass=False
             return {"p-value": 1.0, "statistic": 0.0, "pass": False}
 
-        contingency_table = np.zeros((2, len(full_key_set)))
+        contingency_table: np.ndarray = np.zeros((2, len(full_key_set)))
         for idx, key in enumerate(full_key_set):
             if key in control_freqs:
                 contingency_table[0][idx] = control_freqs[key]
@@ -410,7 +410,7 @@ class StatsZTest(StatsHypothesisTesting):
         return NUMBER_TYPES_LIST
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -660,7 +660,7 @@ class StatsKSTest(StatsHypothesisTesting):
         return data
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -906,7 +906,9 @@ class StatsUTest(StatsHypothesisTesting):
         """
         from ..extensions.stats_hypothesis_testing import StatsKSTestExtension
 
-        subset = data.ds[[group_col, *target_cols]].dropna(subset=[group_col])
+        subset = cast(
+            Dataset, data.ds[[group_col, *target_cols]].dropna(subset=[group_col])
+        )
         ext = StatsKSTestExtension(n_bins=self.n_bins, reliability=self.reliability)
         all_group_stats = ext.calc(
             data=subset,
@@ -949,7 +951,7 @@ class StatsUTest(StatsHypothesisTesting):
         return data
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],

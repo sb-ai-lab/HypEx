@@ -2,21 +2,103 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+__all__ = [
+    "PANDAS_ON_SPARK_DATAFRAME_TYPES",
+    "PYSPARK_AVAILABLE",
+    "PYSPARK_INSTALL_MESSAGE",
+    "RDD",
+    "SPARK_DATAFRAME_TYPES",
+    "SPARK_SERIES_TYPES",
+    "SPARK_SQL_DATAFRAME_TYPES",
+    "ArrayType",
+    "BooleanType",
+    "Broadcast",
+    "ByteType",
+    "DataType",
+    "DateType",
+    "DecimalType",
+    "DoubleType",
+    "F",
+    "FloatType",
+    "IntegerType",
+    "LinearRegression",
+    "LongType",
+    "PandasNotImplementedError",
+    "ShortType",
+    "SparkConf",
+    "SparkDF",
+    "SparkFiles",
+    "SparkSession",
+    "StorageLevel",
+    "StringIndexer",
+    "StringType",
+    "StructField",
+    "StructType",
+    "TimestampType",
+    "VectorAssembler",
+    "ps",
+    "require_pyspark",
+    "spark",
+]
+
+ps: Any
+spark: Any
+F: Any
+RDD: Any
+Broadcast: Any
+SparkConf: Any
+SparkFiles: Any
+StorageLevel: Any
+StringIndexer: Any
+VectorAssembler: Any
+LinearRegression: Any
+PandasNotImplementedError: Any
+SparkDF: Any
+SparkSession: Any
+ArrayType: Any
+BooleanType: Any
+ByteType: Any
+DataType: Any
+DateType: Any
+DecimalType: Any
+DoubleType: Any
+FloatType: Any
+IntegerType: Any
+LongType: Any
+ShortType: Any
+StringType: Any
+StructField: Any
+StructType: Any
+TimestampType: Any
+
 PYSPARK_INSTALL_MESSAGE = (
     'Spark support requires PySpark. Install it with pip install "hypex[spark]".'
 )
 
 try:
-    import pyspark.pandas as ps
-    import pyspark.sql as spark
-    import pyspark.sql.functions as F
-    from pyspark import RDD, Broadcast, SparkConf, SparkFiles, StorageLevel
-    from pyspark.ml.feature import StringIndexer, VectorAssembler
-    from pyspark.ml.regression import LinearRegression
-    from pyspark.pandas.exceptions import PandasNotImplementedError
-    from pyspark.sql import DataFrame as SparkDF
-    from pyspark.sql import SparkSession
-    from pyspark.sql.types import (
+    import pyspark.pandas as ps  # type: ignore[no-redef]
+    import pyspark.sql as spark  # type: ignore[no-redef]
+    import pyspark.sql.functions as F  # type: ignore[no-redef]
+    from pyspark import (  # type: ignore[no-redef]
+        RDD,
+        Broadcast,
+        SparkConf,
+        SparkFiles,
+        StorageLevel,
+    )
+    from pyspark.ml.feature import (  # type: ignore[no-redef]
+        StringIndexer,
+        VectorAssembler,
+    )
+    from pyspark.ml.regression import LinearRegression  # type: ignore[no-redef]
+    from pyspark.pandas.exceptions import (  # type: ignore[no-redef]
+        PandasNotImplementedError,
+    )
+    from pyspark.sql import DataFrame as SparkDF  # type: ignore[no-redef]
+    from pyspark.sql import SparkSession  # type: ignore[no-redef]
+    from pyspark.sql.types import (  # type: ignore[no-redef]
         ArrayType,
         BooleanType,
         ByteType,
@@ -69,9 +151,9 @@ except ModuleNotFoundError as exc:
     StructField = None
     StructType = None
     TimestampType = None
-    SPARK_SQL_DATAFRAME_TYPES = ()
-    PANDAS_ON_SPARK_DATAFRAME_TYPES = ()
-    SPARK_SERIES_TYPES = ()
+    SPARK_SQL_DATAFRAME_TYPES: tuple[type, ...] = ()
+    PANDAS_ON_SPARK_DATAFRAME_TYPES: tuple[type, ...] = ()
+    SPARK_SERIES_TYPES: tuple[type, ...] = ()
 else:
     PYSPARK_AVAILABLE = True
     SPARK_SQL_DATAFRAME_TYPES = (SparkDF,)

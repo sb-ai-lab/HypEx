@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from ..dataset import Dataset
+from typing import cast
+
+from ..dataset import Dataset, SmallDataset
 from ..dataset.backends import PandasDataset
 from ..extensions.scipy_stats import (
     GroupChi2TestExtension,
@@ -23,7 +25,7 @@ class GroupTTest(GroupHypothesisTesting):
     @classmethod
     def _inner_function(
         cls, data: Dataset, test_data: Dataset | None = None, **kwargs
-    ) -> Dataset:
+    ) -> SmallDataset | float:
         reliability = kwargs.pop("reliability", 0.05)
         return GroupTTestExtension(reliability).calc(data, other=test_data, **kwargs)
 
@@ -37,8 +39,11 @@ class GroupKSTest(GroupHypothesisTesting):
     @classmethod
     def _inner_function(
         cls, data: Dataset, test_data: Dataset | None = None, **kwargs
-    ) -> Dataset:
-        test_cls = backend_factory.resolve_backend(GroupKSTestExtension, data)
+    ) -> SmallDataset | float:
+        test_cls = cast(
+            "type[GroupKSTestExtension]",
+            backend_factory.resolve_backend(GroupKSTestExtension, data),
+        )
         reliability = kwargs.pop("reliability", 0.05)
         return test_cls(reliability).calc(data, other=test_data, **kwargs)
 
@@ -62,7 +67,7 @@ class GroupUTest(GroupHypothesisTesting):
     @classmethod
     def _inner_function(
         cls, data: Dataset, test_data: Dataset | None = None, **kwargs
-    ) -> Dataset:
+    ) -> SmallDataset | float:
         reliability = kwargs.pop("reliability", 0.05)
         return GroupUTestExtension(reliability).calc(data, other=test_data, **kwargs)
 
@@ -76,7 +81,10 @@ class GroupChi2Test(GroupHypothesisTesting):
     @classmethod
     def _inner_function(
         cls, data: Dataset, test_data: Dataset | None = None, **kwargs
-    ) -> Dataset:
-        test_cls = backend_factory.resolve_backend(GroupChi2TestExtension, data)
+    ) -> SmallDataset | float:
+        test_cls = cast(
+            "type[GroupChi2TestExtension]",
+            backend_factory.resolve_backend(GroupChi2TestExtension, data),
+        )
         reliability = kwargs.pop("reliability", 0.05)
         return test_cls(reliability=reliability).calc(data, other=test_data, **kwargs)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, cast
 
 from .analyzers.matching import MatchingAnalyzer
 from .comparators import Chi2Test, KSTest, TTest
@@ -197,9 +197,10 @@ class Matching(ExperimentShell):
         executors = (
             executors if distance == "l2" else [distance_mapping[distance], *executors]
         )
+        dtype: dict[type, type] = {int: float}
         executors = [
             TypeCaster(
-                dtype={int: float},
+                dtype=dtype,
                 roles=[FeatureRole(), TargetRole()],
             ),
             *executors,
@@ -231,7 +232,7 @@ class Matching(ExperimentShell):
         extract_full_data: bool = False,
         compute_indexes: bool = False,
     ):
-        metric = "ate"
+        metric: Literal["atc", "att", "ate"] = "ate"
         super().__init__(
             experiment=self._make_experiment(
                 group_match,
@@ -274,7 +275,7 @@ class Matching(ExperimentShell):
         prepared_ds = ds.reset_index(drop=True)
         if isinstance(data, ExperimentData):
             return data.copy(data=prepared_ds)
-        return prepared_ds
+        return cast(Dataset, prepared_ds)
 
     def execute(self, data: Dataset | ExperimentData):
         try:

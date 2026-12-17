@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 from ..dataset.dataset import Dataset, SmallDataset
 from ..dataset.experiment_data import ExperimentData, ExperimentDataEnum
@@ -194,11 +194,16 @@ class CUPACExecutor(MLExecutor):
         cofounders: dict[str, list[str]] = {}
         for target in targets:
             if target in data.ds.columns:
-                cofounders[target] = data.ds.roles[target].cofounders
+                role = cast("TargetRole | PreTargetRole", data.ds.roles[target])
+                cofounders[target] = role.cofounders
             else:
                 # For virtual targets, get cofounders from the earliest lag
                 min_lag = min(targets[target].keys())
-                cofounders[target] = data.ds.roles[targets[target][min_lag]].cofounders
+                role = cast(
+                    "TargetRole | PreTargetRole",
+                    data.ds.roles[targets[target][min_lag]],
+                )
+                cofounders[target] = role.cofounders
             if cofounders[target] is None:
                 raise ValueError(
                     f"Cofounders must be defined in the first lag for "
@@ -239,21 +244,22 @@ class CUPACExecutor(MLExecutor):
 
         return cupac_data
 
+    # Legacy CUPAC dispatch methods intentionally have no generic dataset inputs.
     @classmethod
-    def _execute_inner_function(cls) -> None:
+    def _execute_inner_function(cls) -> None:  # type: ignore[override]
         pass
 
     @classmethod
-    def _inner_function(cls) -> None:
+    def _inner_function(cls) -> None:  # type: ignore[override]
         pass
 
-    def calc(
+    def calc(  # type: ignore[override]
         self, mode: str, model: str | Any, X: Dataset, Y: Dataset | None = None
     ) -> Any:
         if mode == "kfold_fit":
-            return self.kfold_fit(model, X, Y)
+            return self.kfold_fit(model, X, cast(Dataset, Y))
         elif mode == "fit":
-            return self.fit(model, X, Y)
+            return self.fit(model, X, cast(Dataset, Y))
         elif mode == "predict":
             return self.predict(model, X)
         return None
@@ -271,7 +277,11 @@ class CUPACExecutor(MLExecutor):
 
         return var_red, feature_importances
 
-    def fit(self, model: str, X: Dataset, Y: Dataset) -> Any:
+    def fit(  # type: ignore[override]
+        self, model: str, X: Dataset, Y: Dataset | None = None
+    ) -> Any:
+        if Y is None:
+            raise ValueError("CUPACExecutor.fit requires `Y` dataset for mode='fit'.")
         return self.extension.calc(
             data=X,
             mode="fit",
@@ -279,7 +289,11 @@ class CUPACExecutor(MLExecutor):
             Y=Y,
         )
 
-    def predict(self, model: Any, X: Dataset) -> Dataset:
+    def predict(  # type: ignore[override]
+        self, model: Any = None, X: Dataset | None = None
+    ) -> Dataset:
+        if model is None or X is None:
+            raise ValueError("CUPACExecutor.predict requires `model` and `X` dataset.")
         return self.extension.calc(
             data=X,
             mode="predict",
@@ -293,6 +307,7 @@ class CUPACExecutor(MLExecutor):
         res_dataset = None
         column_counter = 0
         for column in cupac_data_slice:
+            col_data: Dataset | SmallDataset | None
             if len(column) == 1:
                 col_data = data.ds[column[0]]
             else:
@@ -308,6 +323,7 @@ class CUPACExecutor(MLExecutor):
                         )
                 col_data = res_lag_column
 
+            col_data = cast(Dataset, col_data)
             standard_col_name = f"{column_counter}"
             col_data = col_data.rename(
                 {next(iter(col_data.columns)): standard_col_name}
@@ -318,7 +334,7 @@ class CUPACExecutor(MLExecutor):
                 res_dataset = col_data
             else:
                 res_dataset = res_dataset.add_column(data=col_data)
-        return res_dataset
+        return cast(Dataset, res_dataset)
 
     def execute(self, data: ExperimentData) -> ExperimentData:
         """Execute CUPAC variance reduction on the experiment data.
@@ -339,6 +355,7 @@ class CUPACExecutor(MLExecutor):
             Data with CUPAC-adjusted targets and variance reduction reports.
         """
         self._validate_models()
+        assert self.cupac_models is not None
 
         # ── BUGFIX: remove CUPAC columns from a previous run on the
         #    same Dataset object.  CUPACExecutor is not a transformer,
