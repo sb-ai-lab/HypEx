@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from ..dataset import Dataset, ExperimentData
 from ..executor.executor import Calculator
@@ -23,5 +23,7 @@ class Shuffle(Calculator):
         self._params_hash = f"{self.random_state}"
 
     def execute(self, data: ExperimentData) -> ExperimentData:
-        result = data.copy(data=self.calc(data=data.ds, random_state=self.random_state))
+        result = data.copy(
+            data=self.calc(data=cast(Dataset, data.ds), random_state=self.random_state)
+        )
         return result
