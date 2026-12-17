@@ -173,17 +173,11 @@ class MinSampleSize(Calculator):
             num_samples=num_samples,
             quantile_level=power,
         )
-        quantile_1_values = cast("list[float]", quantile_1)
-        quantile_2_values = cast("list[float]", quantile_2)
-
+        assert isinstance(quantile_1, list)
+        assert isinstance(quantile_2, list)
         if multitest.equal_variance:
             var = variances[0] if isinstance(variances, list) else variances
-            return (
-                int(
-                    2 * var * ((quantile_1_values[0] - quantile_2_values[0]) / mde) ** 2
-                )
-                + 1
-            )
+            return int(2 * var * ((quantile_1[0] - quantile_2[0]) / mde) ** 2) + 1
 
         sizes: list[int] = []
         assert isinstance(variances, list)
@@ -215,7 +209,7 @@ class MinSampleSize(Calculator):
                             )
                             min_t_value = min(min_t_value, t_value)
 
-                    if min_t_value > quantile_1_values[index]:
+                    if min_t_value > quantile_1[index]:
                         current_power += 1.0
 
                 current_power /= float(power_iteration_size)

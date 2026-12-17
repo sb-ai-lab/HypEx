@@ -1078,7 +1078,9 @@ class PandasNavigation(DatasetBackendNavigation):
             self: Returns self for method chaining.
         """
         if isinstance(data, dict):
-            self.data = pd.DataFrame().from_records(data, columns=list(data.keys()))
+            self.data = pd.DataFrame().from_records(
+                cast(Any, data), columns=list(data.keys())
+            )
         else:
             self.data = pd.DataFrame().from_records(data)
         if index is not None:

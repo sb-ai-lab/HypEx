@@ -224,8 +224,8 @@ class PandasBisaExtesion(BiasExtension):
             if len(group_data) < n_coefs + 1:
                 return np.zeros(n_coefs)
 
-            X = group_data[features].values.astype(np.float64)
-            y = group_data[target].values.astype(np.float64)
+            X = np.asarray(group_data[features].values, dtype=np.float64)
+            y = np.asarray(group_data[target].values, dtype=np.float64)
 
             # ── FIX: guard against residual inf / NaN values
             finite_mask = np.isfinite(X).all(axis=1) & np.isfinite(y)
@@ -294,7 +294,7 @@ class PandasBisaExtesion(BiasExtension):
             )
             # NaN in diff → no matched data → zero correction
             diff = np.nan_to_num(diff, nan=0.0, posinf=0.0, neginf=0.0)
-            bias[mask.values] = diff @ coefs
+            bias[mask.to_numpy(dtype=bool)] = diff @ coefs
 
         _dot_safe(mask_1, coefficients_1)
         _dot_safe(mask_2, coefficients_2)
