@@ -642,11 +642,11 @@ def _crossover_search(
 
     n_neighbors = bc_n_neighbors.value
     control_data = np.ascontiguousarray(
-        np.vstack(control_df["_features"].to_numpy())
+        np.vstack(cast(Any, control_df["_features"].to_numpy()))
     ).astype(np.float32)
-    test_data = np.ascontiguousarray(np.vstack(test_df["_features"].to_numpy())).astype(
-        np.float32
-    )
+    test_data = np.ascontiguousarray(
+        np.vstack(cast(Any, test_df["_features"].to_numpy()))
+    ).astype(np.float32)
 
     quantizer = faiss.IndexFlatL2(control_data.shape[1])
     quantizer.add(control_data)
@@ -1043,7 +1043,9 @@ class SparkFaissExtension(FaissExtension):
             for pdf in it:
                 # Ensure features are contiguous in memory
                 # vstack does not guarantee this
-                features = np.ascontiguousarray(np.vstack(pdf["_features"].to_numpy()))
+                features = np.ascontiguousarray(
+                    np.vstack(cast(Any, pdf["_features"].to_numpy()))
+                )
                 _, row_cluster = cluster_index.search(features, 1)
 
                 output = pdf.loc[:, ["index", "_features"]].copy()
@@ -1465,7 +1467,9 @@ class SparkFaissExtension(FaissExtension):
             quantizer.add(clusters)
 
             for pdf in it:
-                features = np.ascontiguousarray(np.vstack(pdf["_features"].to_numpy()))
+                features = np.ascontiguousarray(
+                    np.vstack(cast(Any, pdf["_features"].to_numpy()))
+                )
                 _, c_ids = quantizer.search(features, clusters_search)
 
                 output = pdf.loc[:, ["index", "_features"]]

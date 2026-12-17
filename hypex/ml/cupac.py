@@ -277,7 +277,11 @@ class CUPACExecutor(MLExecutor):
 
         return var_red, feature_importances
 
-    def fit(self, model: str, X: Dataset, Y: Dataset) -> Any:  # type: ignore[override]
+    def fit(  # type: ignore[override]
+        self, model: str, X: Dataset, Y: Dataset | None = None
+    ) -> Any:
+        if Y is None:
+            raise ValueError("CUPACExecutor.fit requires `Y` dataset for mode='fit'.")
         return self.extension.calc(
             data=X,
             mode="fit",
@@ -285,7 +289,11 @@ class CUPACExecutor(MLExecutor):
             Y=Y,
         )
 
-    def predict(self, model: Any, X: Dataset) -> Dataset:  # type: ignore[override]
+    def predict(  # type: ignore[override]
+        self, model: Any = None, X: Dataset | None = None
+    ) -> Dataset:
+        if model is None or X is None:
+            raise ValueError("CUPACExecutor.predict requires `model` and `X` dataset.")
         return self.extension.calc(
             data=X,
             mode="predict",

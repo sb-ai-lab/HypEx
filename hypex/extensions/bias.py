@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -304,7 +304,7 @@ class PandasBisaExtesion(BiasExtension):
         #    the treatment effect estimation.
         matched_target_col = cast(str, self.target_field) + "_matched"
         matched_target = data[matched_target_col].values.copy()
-        nan_mask = ~np.isfinite(matched_target)
+        nan_mask = ~np.isfinite(cast(Any, matched_target))
 
         n_unmatched = int(nan_mask.sum())
         if n_unmatched > 0:
@@ -647,11 +647,7 @@ class SparkBisaExtesion(BiasExtension):
         )
         final_dataset.index.name = None
 
-        final_dataset.persist(
-            cast(
-                'Literal["MEMORY_ONLY", "MEMORY_AND_DISK", "DISK_ONLY"]', storage_level
-            )
-        )
+        final_dataset.persist(cast(Any, storage_level))
         final_dataset.checkpoint(eager=True)
 
         initial_data.unpersist()

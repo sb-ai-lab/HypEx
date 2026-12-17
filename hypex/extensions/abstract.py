@@ -18,19 +18,22 @@ class Extension(ABC):
     @staticmethod
     def result_to_dataset(
         result: Any, roles: ABCRole | dict[str, ABCRole], small: Literal[True] = True
-    ) -> SmallDataset: ...
+    ) -> SmallDataset:
+        pass
 
     @overload
     @staticmethod
     def result_to_dataset(
         result: Any, roles: ABCRole | dict[str, ABCRole], small: Literal[False]
-    ) -> Dataset: ...
+    ) -> Dataset:
+        pass
 
     @overload
     @staticmethod
     def result_to_dataset(
         result: Any, roles: ABCRole | dict[str, ABCRole], small: bool
-    ) -> Dataset | SmallDataset: ...
+    ) -> Dataset | SmallDataset:
+        pass
 
     @staticmethod
     def result_to_dataset(

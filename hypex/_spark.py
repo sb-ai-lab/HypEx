@@ -39,16 +39,27 @@ PYSPARK_INSTALL_MESSAGE = (
 )
 
 try:
-    import pyspark.pandas as ps
-    import pyspark.sql as spark
-    import pyspark.sql.functions as F
-    from pyspark import RDD, Broadcast, SparkConf, SparkFiles, StorageLevel
-    from pyspark.ml.feature import StringIndexer, VectorAssembler
-    from pyspark.ml.regression import LinearRegression
-    from pyspark.pandas.exceptions import PandasNotImplementedError
-    from pyspark.sql import DataFrame as SparkDF
-    from pyspark.sql import SparkSession
-    from pyspark.sql.types import (
+    import pyspark.pandas as ps  # type: ignore[no-redef]
+    import pyspark.sql as spark  # type: ignore[no-redef]
+    import pyspark.sql.functions as F  # type: ignore[no-redef]
+    from pyspark import (  # type: ignore[no-redef]
+        RDD,
+        Broadcast,
+        SparkConf,
+        SparkFiles,
+        StorageLevel,
+    )
+    from pyspark.ml.feature import (  # type: ignore[no-redef]
+        StringIndexer,
+        VectorAssembler,
+    )
+    from pyspark.ml.regression import LinearRegression  # type: ignore[no-redef]
+    from pyspark.pandas.exceptions import (  # type: ignore[no-redef]
+        PandasNotImplementedError,
+    )
+    from pyspark.sql import DataFrame as SparkDF  # type: ignore[no-redef]
+    from pyspark.sql import SparkSession  # type: ignore[no-redef]
+    from pyspark.sql.types import (  # type: ignore[no-redef]
         ArrayType,
         BooleanType,
         ByteType,

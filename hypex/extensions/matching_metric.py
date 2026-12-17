@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -430,7 +430,9 @@ class PandasMatchingMetricsExtension(MatchingMetricsExtension):
         new_target_vals = new_data[self.new_target_field].values
         bias_vals = new_data[self.bias_field].values
 
-        valid_mask = np.isfinite(new_target_vals) & np.isfinite(bias_vals)
+        valid_mask = np.isfinite(cast(Any, new_target_vals)) & np.isfinite(
+            cast(Any, bias_vals)
+        )
 
         n_excluded = int((~valid_mask).sum())
         if n_excluded > 0:

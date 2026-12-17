@@ -36,15 +36,22 @@ from .abstract import DatasetBackendCalc, DatasetBackendNavigation
 
 class PandasNavigation(DatasetBackendNavigation):
     @overload
-    def _wrap_result(self, result: pd.Series, wrap_series: Literal[True]) -> Self: ...
+    def _wrap_result(self, result: pd.Series, wrap_series: Literal[True]) -> Self:
+        pass
 
     @overload
     def _wrap_result(
         self, result: pd.Series, wrap_series: Literal[False] = False
-    ) -> pd.Series: ...
+    ) -> pd.Series:
+        pass
 
     @overload
-    def _wrap_result(self, result: pd.DataFrame, wrap_series: bool = False) -> Self: ...
+    def _wrap_result(self, result: pd.DataFrame, wrap_series: bool = False) -> Self:
+        pass
+
+    @overload
+    def _wrap_result(self, result: ScalarType, wrap_series: bool = False) -> ScalarType:
+        pass
 
     def _wrap_result(
         self, result: pd.DataFrame | pd.Series | Any, wrap_series: bool = False
@@ -800,8 +807,8 @@ class PandasNavigation(DatasetBackendNavigation):
             self: Returns self for method chaining.
         """
         self.data = pd.DataFrame(
-            index=index,
-            columns=columns,
+            index=cast(Any, index),
+            columns=cast(Any, columns),
         )
         return self
 
@@ -1047,7 +1054,9 @@ class PandasNavigation(DatasetBackendNavigation):
             pd.DataFrame: Concatenated DataFrame.
         """
         other = Adapter.to_list(other)
-        new_data = pd.concat([self.data] + [d.data for d in other], axis=axis)
+        new_data = pd.concat(
+            [self.data] + [d.data for d in other], axis=cast("Literal[0, 1]", axis)
+        )
         if reset_index:
             new_data = new_data.reset_index(drop=True)
         return new_data
