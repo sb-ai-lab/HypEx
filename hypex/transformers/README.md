@@ -26,7 +26,7 @@ before the comparators (CUPED variance reduction).
 |---|---|
 | `abstract.py` | `Transformer` and `MLtransformer` base classes. |
 | `filters.py` | `CVFilter`, `ConstFilter`, `NanFilter`, `CorrFilter`, `OutliersFilter`. |
-| `na_filler.py` | `NaFiller`. |
+| `na_filler.py` | `NaFiller` and `MLNaFilter`. |
 | `scaler.py` | `MLScaler`. |
 | `na_dropper.py` | `NaDropper` — **NEW**. |
 | `category_agg.py` | `CategoryAggregator`. |
@@ -66,10 +66,9 @@ passes prepared data to the next stage when `MLExperiment` runs in `fit` mode.
 
 For example, `MLScaler.fit()` learns the scaling parameters and scales the
 training columns before `LinearModelExecutor.fit()` trains the regression.
-`MLScaler.fit_predict()` delegates to `fit()` so scaling runs once. During
-inference, `MLScaler.predict()` applies the stored parameters to new data.
-
-`MLNaFilter` currently applies imputation in `predict()`.
+`MLNaFilter.fit()` similarly learns column statistics and fills missing training
+values. The base `fit_predict()` calls `fit()` once. For inference, `predict()`
+applies the stored parameters to new data.
 
 ### Filters (`filters.py`)
 

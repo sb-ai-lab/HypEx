@@ -77,9 +77,8 @@ class MLNaFilter(MLtransformer):
     """Fill missing values using statistical strategies learned from data.
 
     This transformer learns statistics (mean, median, mode, or zero) from
-    target columns during fitting and uses them to fill missing values
-    during prediction. The learned statistics are persisted for model
-    reproducibility.
+    target columns and fills their missing values during fitting. Prediction
+    uses the stored statistics to fill missing values in new data.
 
     Supported strategies:
         - 'mean': Fill with column mean
@@ -99,10 +98,8 @@ class MLNaFilter(MLtransformer):
         >>> from hypex.transformers import MLNaFilter
         >>> from hypex.dataset import FeatureRole
         >>> filler = MLNaFilter(strategy='median', target_roles=FeatureRole())
-        >>> filler.fit(experiment_data)
-        >>> result = filler.predict(experiment_data)
-        >>> # Or use through execute:
-        >>> result = filler.execute(experiment_data)
+        >>> filled_training = filler.fit(training_data)
+        >>> filled_scoring = filler.predict(scoring_data)
     """
 
     def __init__(
@@ -135,23 +132,53 @@ class MLNaFilter(MLtransformer):
 
     # ── fit ─────────────────────────────────
 
-    def fit(self, data: ExperimentData):
-        """Learn statistics from target columns for filling missing values.
+    def fit(self, data: ExperimentData) -> ExperimentData:
+        """Learn fill values and fill missing training values in place.
 
-        This method can be used standalone or through ``execute``. When
-        called standalone, it returns the fitted data. When used through
-        ``execute``, it sets the ``is_fitted`` flag and returns the fitted
-        data for subsequent operations.
+        Select numeric columns by ``target_roles``. Compute a mean, median, or
+        mode for each column, or use zero, according to the configured strategy.
+        Apply the fill values to the input data and mark the filter as fitted.
+        Use ``predict`` to apply the stored values to new data.
+
+        Call ``fit(data)`` directly or use ``execute(data, mode=MLModeEnum.FIT)``
+        to invoke it through the executor API. The default ``execute(data)``
+        uses ``MLModeEnum.FIT_PREDICT`` and also fills the training data once.
 
         Args:
-            data: The experiment data container.
+            data: Experiment data containing the training columns to fill.
 
         Returns:
-            The fitted experiment data.
+            The same ``ExperimentData`` instance with missing values filled
+            wherever a fill value is available.
 
-        Example:
-            >>> filler = MLNaFilter(strategy='median')
-            >>> fitted = filler.fit(experiment_data)
+        Raises:
+            ValueError: If the strategy is unsupported when fitting a column.
+
+        Examples:
+            Call ``fit`` directly to fill a missing value with the column median.
+
+            >>> from hypex.dataset import DatasetAdapter, ExperimentData, FeatureRole
+            >>> from hypex.transformers import MLNaFilter
+            >>> from hypex.utils import MLModeEnum
+            >>> dataset = DatasetAdapter.to_dataset(
+            ...     {"x": [1.0, float("nan"), 3.0, 8.0]},
+            ...     roles=FeatureRole(float),
+            ...     small=False,
+            ... )
+            >>> training = ExperimentData(dataset)
+            >>> filler = MLNaFilter(strategy="median")
+            >>> filled = filler.fit(training.copy())
+            >>> float(filled.ds.get_values(row=1, column="x"))
+            3.0
+            >>> filler.fitted
+            True
+
+            Use the executor API to fill a missing value with the column mean.
+
+            >>> filler = MLNaFilter(strategy="mean")
+            >>> filled = filler.execute(training.copy(), mode=MLModeEnum.FIT)
+            >>> float(filled.ds.get_values(row=1, column="x"))
+            4.0
         """
         columns = data.field_search(
             roles=self.target_roles,
@@ -171,12 +198,13 @@ class MLNaFilter(MLtransformer):
             else:
                 raise ValueError(f"Unknown strategy: {self.strategy}")
 
+        filled_data = self.predict(data) if self._model else data
         self.is_fitted = True
-        return data
+        return filled_data
 
     # ── predict ─────────────────────────────────
 
-    def predict(self, data: ExperimentData):
+    def predict(self, data: ExperimentData) -> ExperimentData:
         """Fill missing values using learned statistics.
 
         This method can be used standalone or through ``execute``. When
@@ -191,8 +219,8 @@ class MLNaFilter(MLtransformer):
 
         Example:
             >>> filler = MLNaFilter(strategy='median')
-            >>> fitted = filler.fit(experiment_data)
-            >>> filled = filler.predict(experiment_data)
+            >>> filler.fit(training_data)
+            >>> filled = filler.predict(scoring_data)
         """
         if not self._model:
             raise ValueError(
