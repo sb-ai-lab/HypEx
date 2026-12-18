@@ -12,7 +12,9 @@ from hypex.transformers import DummyEncoder, MLScaler
 from hypex.utils import BackendsEnum
 
 
-def test_linear_pipeline_round_trip(make_dataset, tmp_path):
+@pytest.mark.parametrize("mode", ["fit", "fit_predict"])
+@pytest.mark.parametrize("strategy", ["standart", "min-max"])
+def test_linear_pipeline_round_trip(make_dataset, tmp_path, mode, strategy):
     def dataset(x, categories, *, train=False):
         offsets = {"a": 0, "b": 6, "c": -4}
         expected = [
@@ -30,22 +32,31 @@ def test_linear_pipeline_round_trip(make_dataset, tmp_path):
     )
     scoring, expected_score = dataset([11.0, 16.0, 12.0, 18.0], ["c", "a", "b", "a"])
     encoder = DummyEncoder(target_roles=FeatureRole(str))
-    scaler = MLScaler()
+    scaler = MLScaler(strategy=strategy)
     regression = LinearModelExecutor(model_params={"fit_intercept": True})
     experiment = MLExperiment(
         [encoder, scaler, regression],
+        mode=mode,
         key="linear",
         save_models=False,
     )
 
     result = experiment.execute(ExperimentData(training))
     frame = result.ds.to_backend(BackendsEnum.pandas).data.sort_index()
-    assert frame["x"].mean() == pytest.approx(0, abs=1e-10)
+    if strategy == "standart":
+        assert frame["x"].mean() == pytest.approx(0, abs=1e-10)
+        assert frame["x"].std() == pytest.approx(1)
+    else:
+        assert frame["x"].min() == pytest.approx(0)
+        assert frame["x"].max() == pytest.approx(1)
     dummy_columns = result.ds.search_columns(AdditionalFeatureRole())
     assert len(dummy_columns) == 2
     assert all(result.ds.roles[col].data_type is float for col in dummy_columns)
-    assert frame["outcome_predicted"].to_list() == pytest.approx(expected_train)
-    assert "outcome_predicted" in result.additional_fields.columns
+    if mode == "fit":
+        assert "outcome_predicted" not in frame.columns
+    else:
+        assert frame["outcome_predicted"].to_list() == pytest.approx(expected_train)
+        assert "outcome_predicted" in result.additional_fields.columns
 
     fitted_stages = MLExperiment([scaler, regression], key="linear")
     fitted_stages.save(path=str(tmp_path))
