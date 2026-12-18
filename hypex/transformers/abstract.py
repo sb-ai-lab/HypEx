@@ -45,3 +45,7 @@ class MLtransformer(MLExecutor):
     @property
     def _is_transformer(self):
         return True
+
+    def fit_predict(self, data: ExperimentData) -> ExperimentData:
+        """Fit the transformer and apply its transformation once."""
+        return self.fit(data)

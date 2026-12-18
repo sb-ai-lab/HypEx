@@ -103,10 +103,6 @@ class MLScaler(MLtransformer):
         self.is_fitted = True
         return scaled_data
 
-    def fit_predict(self, data: ExperimentData) -> ExperimentData:
-        """Fit and apply scaling once to the training data."""
-        return self.fit(data)
-
     # ── predict ─────────────────────────────────
 
     def _minmax_predict(
