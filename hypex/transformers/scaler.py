@@ -14,7 +14,8 @@ class MLScaler(MLtransformer):
 
     This transformer scales target columns using either standard scaling
     (z-score) or min-max normalization. The scaling parameters are learned
-    during fitting and persisted for model reproducibility.
+    and applied during fitting. Prediction uses the stored parameters to scale
+    new data.
 
     Supported strategies:
         - 'standart': Standard scaling (z-score) with mean=0 and std=1
@@ -30,10 +31,8 @@ class MLScaler(MLtransformer):
         >>> from hypex.transformers import MLScaler
         >>> from hypex.dataset import FeatureRole
         >>> scaler = MLScaler(strategy='standart', target_roles=FeatureRole())
-        >>> scaler.fit(experiment_data)
-        >>> result = scaler.predict(experiment_data)
-        >>> # Or use through execute:
-        >>> result = scaler.execute(experiment_data)
+        >>> scaled_training = scaler.fit(training_data)
+        >>> scaled_scoring = scaler.predict(scoring_data)
     """
 
     def __init__(
@@ -68,15 +67,12 @@ class MLScaler(MLtransformer):
             for idx, index in enumerate(stats["index"]):
                 self._model[key][index] = stats["data"][key][idx]
 
-    def _standart_fit(self, data: Dataset, columns: str | list[str]) -> Dataset:
+    def _standart_fit(self, data: Dataset, columns: str | list[str]) -> None:
         """Learn standard scaling parameters.
 
         Args:
             data: Input dataset.
             columns: Columns to scale.
-
-        Returns:
-            Dataset with mean and std statistics.
         """
         stats = (
             data[columns]
@@ -89,24 +85,8 @@ class MLScaler(MLtransformer):
             for idx, index in enumerate(stats["index"]):
                 self._model[key][index] = stats["data"][key][idx]
 
-    def fit(self, data: ExperimentData):
-        """Learn scaling parameters from target columns.
-
-        This method can be used standalone or through ``execute``. When
-        called standalone, it returns the fitted data. When used through
-        ``execute``, it sets the ``is_fitted`` flag and returns the fitted
-        data for subsequent operations.
-
-        Args:
-            data: The experiment data container.
-
-        Returns:
-            The fitted experiment data.
-
-        Example:
-            >>> scaler = MLScaler(strategy='standart')
-            >>> fitted = scaler.fit(experiment_data)
-        """
+    def fit(self, data: ExperimentData) -> ExperimentData:
+        """Learn scaling parameters and scale the training columns in place."""
         columns = data.field_search(
             roles=self.target_roles,
             search_types=[int, float],
@@ -119,11 +99,19 @@ class MLScaler(MLtransformer):
             raise ValueError("Incorrect strategy. Use 'standart' or 'min-max'.")
 
         func(data.ds, columns)
-        return data
+        scaled_data = self.predict(data)
+        self.is_fitted = True
+        return scaled_data
+
+    def fit_predict(self, data: ExperimentData) -> ExperimentData:
+        """Fit and apply scaling once to the training data."""
+        return self.fit(data)
 
     # ── predict ─────────────────────────────────
 
-    def _minmax_predict(self, data: ExperimentData, columns: str | list[str]) -> Dataset:
+    def _minmax_predict(
+        self, data: ExperimentData, columns: str | list[str]
+    ) -> ExperimentData:
         """Apply min-max scaling to columns.
 
         Args:
@@ -131,7 +119,7 @@ class MLScaler(MLtransformer):
             columns: Columns to scale.
 
         Returns:
-            Scaled dataset.
+            Experiment data with scaled columns.
         """
         for col in columns:
             if col not in self._model:
@@ -142,7 +130,9 @@ class MLScaler(MLtransformer):
             )
         return data
 
-    def _standart_predict(self, data: ExperimentData, columns: str | list[str]) -> Dataset:
+    def _standart_predict(
+        self, data: ExperimentData, columns: str | list[str]
+    ) -> ExperimentData:
         """Apply standard scaling to columns.
 
         Args:
@@ -150,7 +140,7 @@ class MLScaler(MLtransformer):
             columns: Columns to scale.
 
         Returns:
-            Scaled dataset.
+            Experiment data with scaled columns.
         """
         for col in columns:
             if col not in self._model:
@@ -161,7 +151,7 @@ class MLScaler(MLtransformer):
             )
         return data
 
-    def predict(self, data: ExperimentData):
+    def predict(self, data: ExperimentData) -> ExperimentData:
         """Apply learned scaling to target columns.
 
         This method can be used standalone or through ``execute``. When
@@ -176,8 +166,8 @@ class MLScaler(MLtransformer):
 
         Example:
             >>> scaler = MLScaler(strategy='standart')
-            >>> fitted = scaler.fit(experiment_data)
-            >>> scaled = scaler.predict(experiment_data)
+            >>> scaler.fit(training_data)
+            >>> scaled = scaler.predict(scoring_data)
         """
         columns = data.field_search(
             roles=self.target_roles,

@@ -26,6 +26,13 @@ class Transformer(Calculator):
         return data
 
 class MLtransformer(MLExecutor):
+    """Base executor for transformations that learn from data.
+
+    Implement ``fit`` to learn the transformation parameters and apply them to
+    the training data before returning it to the next pipeline stage.
+    Implement ``predict`` to apply the learned parameters to new data.
+    """
+
     def __init__(
         self,
         target_roles: ABCRole | list[ABCRole] | None = None,
