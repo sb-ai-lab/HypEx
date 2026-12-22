@@ -2259,6 +2259,11 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
         Returns:
             SparkDataset: Dataset with specified labels removed.
         """
+        if labels is not None and not isinstance(labels, (str, list)):
+            if hasattr(labels, "to_numpy"):
+                labels = labels.to_numpy()
+            if hasattr(labels, "tolist"):
+                labels = labels.tolist()
         return self._wrap_result(
             self.data.drop(labels=labels, axis=axis, columns=columns)
         )
