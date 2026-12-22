@@ -4,6 +4,7 @@ import math
 from typing import Any, ClassVar, Literal
 
 import numpy as np
+from scipy.stats import norm
 
 from ..dataset import ABCRole, Dataset
 from ..utils.constants import NUMBER_TYPES_LIST
@@ -21,9 +22,9 @@ class GroupDifference(StatsComparator):
     processing, significantly reducing execution time and DAG lineage size.
 
     Computes absolute and percentage differences between baseline and compared
-    group means, along with the 95% Confidence Interval (CI) for the absolute
-    difference. Uses pre-aggregated statistics (mean, variance, count) to
-    leverage vectorized Spark aggregation.
+    group means, along with the Confidence Interval (CI) for the absolute
+    difference (95% by default, see ``confidence_level``). Uses pre-aggregated
+    statistics (mean, variance, count) to leverage vectorized Spark aggregation.
 
     Attributes:
         REQUIRED_STATS: List of statistics required for computation (["mean"]).
@@ -31,13 +32,13 @@ class GroupDifference(StatsComparator):
             compatibility with the previous GroupsComparator interface.
 
     Example:
-        >>> diff = GroupDifference(grouping_role=TreatmentRole())
+        >>> diff = GroupDifference(
+        ...     grouping_role=TreatmentRole(), confidence_level=0.99
+        ... )
         >>> result = diff.execute(experiment_data)
     """
 
     REQUIRED_STATS: ClassVar[list[str]] = ["mean", "var", "count"]
-    # Z-score for 95% confidence level
-    Z_SCORE_95: ClassVar[float] = 1.96
 
     def __init__(
         self,
@@ -46,6 +47,7 @@ class GroupDifference(StatsComparator):
         ] = "groups",
         grouping_role: ABCRole | None = None,
         target_roles: ABCRole | list[ABCRole] | None = None,
+        confidence_level: float = 0.95,
     ):
         """Initializes the GroupDifference comparator.
 
@@ -57,13 +59,52 @@ class GroupDifference(StatsComparator):
                 baseline and treatment groups. Defaults to GroupingRole().
             target_roles: Role(s) identifying numeric columns for which to
                 compute mean differences. Defaults to TargetRole().
+            confidence_level: Confidence level of the interval for the
+                difference, strictly between 0 and 1. Defaults to 0.95.
+
+        Raises:
+            ValueError: If confidence_level is not strictly between 0 and 1.
         """
+        # Set before super().__init__(), which builds the ID from it.
+        self.confidence_level = confidence_level
         super().__init__(
             stats=self.REQUIRED_STATS,
             compare_by=compare_by,
             grouping_role=grouping_role,
             target_roles=target_roles,
+            calc_kwargs=self.calc_kwargs,
         )
+
+    @staticmethod
+    def _check_confidence_level(confidence_level: float) -> None:
+        if not 0 < confidence_level < 1:
+            raise ValueError(
+                "confidence_level must be strictly between 0 and 1, "
+                f"got {confidence_level!r}"
+            )
+
+    @property
+    def confidence_level(self) -> float:
+        """Confidence level of the interval for the difference."""
+        return self._confidence_level
+
+    @confidence_level.setter
+    def confidence_level(self, value: float):
+        self._check_confidence_level(value)
+        self._confidence_level = value
+        # calc_kwargs is what execute() forwards to _inner_function().
+        self.calc_kwargs = {"confidence_level": value}
+
+    def _generate_params_hash(self):
+        # The default is omitted so that existing default IDs do not change.
+        self._params_hash = (
+            "" if self.confidence_level == 0.95 else f"cl {self.confidence_level}"
+        )
+
+    def init_from_hash(self, params_hash: str) -> None:
+        if params_hash.startswith("cl "):
+            self.confidence_level = float(params_hash[len("cl ") :])
+        self._generate_id()
 
     @property
     def search_types(self) -> list[type] | None:
@@ -80,11 +121,12 @@ class GroupDifference(StatsComparator):
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
+        confidence_level: float = 0.95,
         **kwargs,
     ) -> dict[str, Any]:
-        """Computes mean difference metrics and 95% Confidence Interval.
+        """Computes mean difference metrics and the Confidence Interval.
 
-        Calculates the absolute difference, percentage change, and the 95% CI
+        Calculates the absolute difference, percentage change, and the CI
         bounds using the standard error of the difference between two independent
         means.
 
@@ -93,12 +135,19 @@ class GroupDifference(StatsComparator):
                 Must contain "mean", "var", and "count".
             compared_stats: Aggregated statistics dict for the compared group.
                 Must contain "mean", "var", and "count".
+            confidence_level: Confidence level of the interval, strictly
+                between 0 and 1. Defaults to 0.95.
             **kwargs: Additional keyword arguments (unused).
 
         Returns:
             Dictionary with keys: "control mean", "test mean", "difference",
             "difference %", "ci lower", "ci upper".
+
+        Raises:
+            ValueError: If confidence_level is not strictly between 0 and 1.
         """
+        cls._check_confidence_level(confidence_level)
+
         control_mean = baseline_stats.get("mean")
         test_mean = compared_stats.get("mean")
 
@@ -138,8 +187,10 @@ class GroupDifference(StatsComparator):
             # Standard Error (SE) of the difference between two independent means
             se = math.sqrt((control_var / control_n) + (test_var / test_n))
 
-            ci_lower = difference - (cls.Z_SCORE_95 * se)
-            ci_upper = difference + (cls.Z_SCORE_95 * se)
+            z = float(norm.ppf((1 + confidence_level) / 2))
+
+            ci_lower = difference - (z * se)
+            ci_upper = difference + (z * se)
 
         return {
             "control mean": control_mean,
