@@ -47,39 +47,56 @@ from .roles import (
 
 
 class GroupedDatasetProtocol(Protocol):
-    def agg(self, func: str | dict[str, str] | list[str]) -> Any: ...
+    def agg(self, func: str | dict[str, str] | list[str]) -> Any:
+        pass
 
-    def apply(self, func: Callable[..., Any]) -> Any: ...
+    def apply(self, func: Callable[..., Any]) -> Any:
+        pass
 
-    def count(self) -> Any: ...
+    def count(self) -> Any:
+        pass
 
-    def sum(self, *cols: str) -> Any: ...
+    def sum(self, *cols: str) -> Any:
+        pass
 
-    def mean(self, *cols: str) -> Any: ...
+    def mean(self, *cols: str) -> Any:
+        pass
 
-    def min(self, *cols: str) -> Any: ...
+    def min(self, *cols: str) -> Any:
+        pass
 
-    def max(self, *cols: str) -> Any: ...
+    def max(self, *cols: str) -> Any:
+        pass
 
-    def first(self, *cols: str) -> Any: ...
+    def first(self, *cols: str) -> Any:
+        pass
 
-    def last(self, *cols: str) -> Any: ...
+    def last(self, *cols: str) -> Any:
+        pass
 
-    def std(self, *cols: str) -> Any: ...
+    def std(self, *cols: str) -> Any:
+        pass
 
-    def var(self, *cols: str) -> Any: ...
+    def var(self, *cols: str) -> Any:
+        pass
 
-    def median(self, *cols: str) -> Any: ...
+    def median(self, *cols: str) -> Any:
+        pass
 
-    def prod(self, *cols: str) -> Any: ...
+    def prod(self, *cols: str) -> Any:
+        pass
 
-    def value_counts(self, *cols: str, _add_suffix: bool = False) -> Any: ...
+    def value_counts(self, *cols: str, _add_suffix: bool = False) -> Any:
+        pass
 
-    def size(self) -> Any: ...
+    def size(self) -> Any:
+        pass
 
-    def __iter__(self) -> Iterator[Any]: ...
+    def __iter__(self) -> Iterator[Any]:
+        pass
 
-    def __len__(self) -> int: ...
+    def __len__(self) -> int:
+        pass
 
 
 class DatasetBase:
