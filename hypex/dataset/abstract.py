@@ -7,7 +7,7 @@ from collections.abc import Iterable as IterableABC
 from collections.abc import Sequence as SequenceABC
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Callable, Hashable, Iterable, Literal, cast
+from typing import TYPE_CHECKING, Any, Callable, Hashable, Iterable, Literal, cast
 
 import pandas as pd
 
@@ -44,6 +44,9 @@ from .roles import (
     StatisticRole,
     default_roles,
 )
+
+if TYPE_CHECKING:
+    from .groupby_dataset import GroupedDataset
 
 
 class DatasetBase:
@@ -1138,7 +1141,7 @@ class DatasetBase:
             data=self._backend_data.isin(values),
         )
 
-    def groupby(self, by: str | Iterable[str], **kwargs) -> GroupedDataset:  # type: ignore[name-defined]  # noqa: F821
+    def groupby(self, by: str | Iterable[str], **kwargs) -> GroupedDataset:
         by_list: list[str]
         if isinstance(by, str):
             by_list = [by]

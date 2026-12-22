@@ -265,6 +265,26 @@ def test_unknown_model_is_rejected() -> None:
         executor._validate_models()
 
 
+def test_executor_fit_and_predict_require_all_arguments() -> None:
+    X, _ = _frames(n=20)
+    X_ds = _ds(X, FeatureRole)
+    executor = CUPACExecutor(cupac_models="linear")
+
+    with pytest.raises(TypeError, match="required positional argument: 'Y'"):
+        executor.fit("linear", X_ds)  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="required positional argument: 'X'"):
+        executor.predict(X_ds)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("mode", ["fit", "kfold_fit"])
+def test_executor_calc_requires_target_for_training(mode) -> None:
+    X, _ = _frames(n=20)
+    executor = CUPACExecutor(cupac_models="linear")
+
+    with pytest.raises(ValueError, match=rf"requires `Y` dataset for mode='{mode}'"):
+        executor.calc(mode=mode, model="linear", X=_ds(X, FeatureRole))
+
+
 @pytest.mark.xfail(
     strict=True,
     raises=KeyError,

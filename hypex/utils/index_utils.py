@@ -21,6 +21,7 @@ from collections import OrderedDict
 from typing import Any, ClassVar
 
 import faiss  # pyright: ignore[reportMissingImports]
+import numpy as np
 
 from .._spark import RDD, SparkFiles, SparkSession, require_pyspark
 
@@ -76,8 +77,8 @@ class FaissIndexStorage:
         state.pop("sp_s", None)
         return state
 
-    def save_index(self, index: faiss.Index) -> bytes:
-        """Serialize a FAISS index to bytes for transmission to executors.
+    def save_index(self, index: faiss.Index) -> np.ndarray:
+        """Serialize a FAISS index to a uint8 array for transmission to executors.
 
         This method is invoked on executors during the distributed fit phase.
 
@@ -85,7 +86,7 @@ class FaissIndexStorage:
             index: The partition-level FAISS index to serialize.
 
         Returns:
-            Serialized index as a bytes object.
+            Serialized index as a uint8 NumPy array.
         """
         return faiss.serialize_index(index)
 

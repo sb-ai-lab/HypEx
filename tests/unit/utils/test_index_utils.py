@@ -80,7 +80,10 @@ def test_pickling_drops_spark_session(pyspark_types) -> None:
 def test_save_index_roundtrips_through_faiss_serialization(pyspark_types) -> None:
     storage = FaissIndexStorage(_FakeSession())
     original = _flat_index()
-    restored = faiss.deserialize_index(storage.save_index(original))
+    serialized = storage.save_index(original)
+    assert isinstance(serialized, np.ndarray)
+    assert serialized.dtype == np.uint8
+    restored = faiss.deserialize_index(serialized)
     assert restored.ntotal == original.ntotal and restored.d == original.d
     query = np.ones((1, 3), dtype="float32")
     assert (

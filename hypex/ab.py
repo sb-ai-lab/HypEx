@@ -87,13 +87,12 @@ class ABTest(ExperimentShell):
             if isinstance(additional_tests, list)
             else [additional_tests]
         )
-        if additional_tests:
-            normalized_tests = [
-                ABTestTypesEnum(test) if isinstance(test, str) else test
-                for test in additional_tests
-            ]
-            for test_name in normalized_tests:
-                on_role_executors.append(test_mapping[test_name.value])
+        normalized_tests = [
+            ABTestTypesEnum(test) if isinstance(test, str) else test
+            for test in additional_tests
+        ]
+        for test_name in normalized_tests:
+            on_role_executors.append(test_mapping[test_name.value])
 
         # Build base executors list
         executors: list[Executor] = [

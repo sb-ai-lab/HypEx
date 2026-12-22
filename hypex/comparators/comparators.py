@@ -270,12 +270,8 @@ class PSI(Comparator):
                 test_bin = test_bin & (test_data_column < right)
             data_count = data_bin.astype({data_bin.columns[0]: int}).sum()
             test_count = test_bin.astype({test_bin.columns[0]: int}).sum()
-            data_ratio = float(data_count) / len(data)
-            test_ratio = float(test_count) / len(test_data)
-            if data_ratio < epsilon:
-                data_ratio = epsilon
-            if test_ratio < epsilon:
-                test_ratio = epsilon
+            data_ratio = max(float(data_count) / len(data), epsilon)
+            test_ratio = max(float(test_count) / len(test_data), epsilon)
             psi += (test_ratio - data_ratio) * np.log(test_ratio / data_ratio)
         return {"PSI": psi}
 

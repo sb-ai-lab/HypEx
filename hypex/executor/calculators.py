@@ -219,7 +219,7 @@ class MinSampleSize(Calculator):
         return int(np.max(sizes))
 
     # Unlike stateless calculators, this result depends on instance configuration.
-    def calc(self, data: Dataset, **kwargs) -> dict:  # type: ignore[override]
+    def calc(self, data: Dataset) -> dict:  # type: ignore[override]
         group_field, target_fields = self._get_fields(data=data)
 
         self.key = str(

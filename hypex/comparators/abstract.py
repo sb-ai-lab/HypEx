@@ -482,7 +482,6 @@ class GroupsComparator(BaseComparator, ABC):
                 group_field_data, target_fields_data
             )
         elif compare_by == "columns":
-            # Preserve the legacy dynamic hook for backends that provide this method.
             baseline_data, compared_data = cls._split_for_columns_mode(
                 baseline_field_data, target_fields_data
             )

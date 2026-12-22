@@ -256,11 +256,15 @@ class CUPACExecutor(MLExecutor):
     def calc(  # type: ignore[override]
         self, mode: str, model: str | Any, X: Dataset, Y: Dataset | None = None
     ) -> Any:
-        if mode == "kfold_fit":
-            return self.kfold_fit(model, X, cast(Dataset, Y))
-        elif mode == "fit":
-            return self.fit(model, X, cast(Dataset, Y))
-        elif mode == "predict":
+        if mode in ["kfold_fit", "fit"]:
+            if Y is None:
+                raise ValueError(
+                    f"CUPACExecutor.calc requires `Y` dataset for mode={mode!r}."
+                )
+            if mode == "kfold_fit":
+                return self.kfold_fit(model, X, Y)
+            return self.fit(model, X, Y)
+        if mode == "predict":
             return self.predict(model, X)
         return None
 
@@ -278,10 +282,8 @@ class CUPACExecutor(MLExecutor):
         return var_red, feature_importances
 
     def fit(  # type: ignore[override]
-        self, model: str, X: Dataset, Y: Dataset | None = None
+        self, model: str, X: Dataset, Y: Dataset
     ) -> Any:
-        if Y is None:
-            raise ValueError("CUPACExecutor.fit requires `Y` dataset for mode='fit'.")
         return self.extension.calc(
             data=X,
             mode="fit",
@@ -290,10 +292,8 @@ class CUPACExecutor(MLExecutor):
         )
 
     def predict(  # type: ignore[override]
-        self, model: Any = None, X: Dataset | None = None
+        self, model: Any, X: Dataset
     ) -> Dataset:
-        if model is None or X is None:
-            raise ValueError("CUPACExecutor.predict requires `model` and `X` dataset.")
         return self.extension.calc(
             data=X,
             mode="predict",
