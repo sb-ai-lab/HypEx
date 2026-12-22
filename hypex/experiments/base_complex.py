@@ -268,7 +268,7 @@ class IfParamsExperiment(ParamsExperiment):
         for flat_param in tqdm(self._flat_params):
             t_data = ExperimentData(clean_ds)
             for executor in self.executors:
-                cur_executer = self._get_executor_backend(executor, t_data)
+                cur_executer = self._get_executor_backend(executor, t_data.ds)
                 cur_executer.set_params(flat_param)
                 t_data = cur_executer.execute(t_data)
             if_result = self.stopping_criterion.execute(t_data)
