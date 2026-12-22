@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from hypex.comparators import TTest
 from hypex.dataset import (
     Dataset,
     ExperimentData,
@@ -413,6 +414,26 @@ def test_if_params_experiment_returns_data_when_never_satisfied(data) -> None:
     out = experiment.execute(data)
     assert out is data
     assert len(out.analysis_tables) == 0
+
+
+def test_if_params_experiment_resolves_registered_backend(frame, make_dataset) -> None:
+    ds = make_dataset(
+        frame,
+        {"g": GroupingRole(), "y1": TargetRole(), "y2": FeatureRole()},
+    )
+    reporter = _CountReporter()
+    experiment = IfParamsExperiment(
+        [TTest(grouping_role=GroupingRole())],
+        reporter,
+        params={TTest: {"reliability": [0.05]}},
+        stopping_criterion=_StopAfter(1),
+    )
+
+    out = experiment.execute(ExperimentData(ds))
+
+    assert reporter.calls == 1
+    table = next(iter(out.analysis_tables.values())).backend_data.data
+    assert table["rows"].tolist() == [len(frame)]
 
 
 # ---------------------------------------------------------------------------
