@@ -7,7 +7,7 @@ from collections.abc import Iterable as IterableABC
 from collections.abc import Sequence as SequenceABC
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Hashable, Iterable, Literal, cast
+from typing import Any, Callable, Hashable, Iterable, Iterator, Literal, Protocol, cast
 
 import pandas as pd
 
@@ -45,8 +45,41 @@ from .roles import (
     default_roles,
 )
 
-if TYPE_CHECKING:
-    from .groupby_dataset import GroupedDataset
+
+class GroupedDatasetProtocol(Protocol):
+    def agg(self, func: str | dict[str, str] | list[str]) -> Any: ...
+
+    def apply(self, func: Callable[..., Any]) -> Any: ...
+
+    def count(self) -> Any: ...
+
+    def sum(self, *cols: str) -> Any: ...
+
+    def mean(self, *cols: str) -> Any: ...
+
+    def min(self, *cols: str) -> Any: ...
+
+    def max(self, *cols: str) -> Any: ...
+
+    def first(self, *cols: str) -> Any: ...
+
+    def last(self, *cols: str) -> Any: ...
+
+    def std(self, *cols: str) -> Any: ...
+
+    def var(self, *cols: str) -> Any: ...
+
+    def median(self, *cols: str) -> Any: ...
+
+    def prod(self, *cols: str) -> Any: ...
+
+    def value_counts(self, *cols: str, _add_suffix: bool = False) -> Any: ...
+
+    def size(self) -> Any: ...
+
+    def __iter__(self) -> Iterator[Any]: ...
+
+    def __len__(self) -> int: ...
 
 
 class DatasetBase:
@@ -1141,7 +1174,7 @@ class DatasetBase:
             data=self._backend_data.isin(values),
         )
 
-    def groupby(self, by: str | Iterable[str], **kwargs) -> GroupedDataset:
+    def groupby(self, by: str | Iterable[str], **kwargs) -> GroupedDatasetProtocol:
         by_list: list[str]
         if isinstance(by, str):
             by_list = [by]

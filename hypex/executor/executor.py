@@ -12,10 +12,10 @@ from ..dataset import (
     Dataset,
     ExperimentData,
     FeatureRole,
-    GroupedDataset,
     GroupingRole,
     TargetRole,
 )
+from ..dataset.abstract import GroupedDatasetProtocol
 from ..utils import (
     ID_SPLIT_SYMBOL,
     AbstractMethodError,
@@ -359,7 +359,7 @@ class MLExecutor(Calculator, ABC):
     @classmethod
     def _execute_inner_function(
         cls,
-        grouping_data: GroupedDataset | list[tuple[str, Dataset]],
+        grouping_data: GroupedDatasetProtocol | list[tuple[str, Dataset]],
         tmp_roles: dict[str, ABCRole],
         target_field: str | list[str] | None = None,
         **kwargs,
@@ -398,7 +398,7 @@ class MLExecutor(Calculator, ABC):
         cls,
         data: Dataset,
         group_field: Sequence[str] | str | None = None,
-        grouping_data: GroupedDataset | list[tuple[str, Dataset]] | None = None,
+        grouping_data: GroupedDatasetProtocol | list[tuple[str, Dataset]] | None = None,
         target_field: str | list[str] | None = None,
         features_fields: str | list[str] | None = None,
         **kwargs,

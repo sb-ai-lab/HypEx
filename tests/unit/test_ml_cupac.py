@@ -270,10 +270,10 @@ def test_executor_fit_and_predict_require_all_arguments() -> None:
     X_ds = _ds(X, FeatureRole)
     executor = CUPACExecutor(cupac_models="linear")
 
-    with pytest.raises(TypeError, match="required positional argument: 'Y'"):
-        executor.fit("linear", X_ds)  # type: ignore[call-arg]
-    with pytest.raises(TypeError, match="required positional argument: 'X'"):
-        executor.predict(X_ds)  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="requires `Y` dataset"):
+        executor.fit("linear", X_ds)
+    with pytest.raises(ValueError, match="requires `model` and `X` dataset"):
+        executor.predict(X_ds)
 
 
 @pytest.mark.parametrize("mode", ["fit", "kfold_fit"])
