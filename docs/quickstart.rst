@@ -36,6 +36,14 @@ A/B Testing
     # View results
     print(results.summary)
 
+The ``ci lower`` and ``ci upper`` columns contain the confidence interval for
+the difference between group means. It is a 95% interval by default. Use
+``confidence_level`` to choose another level, strictly between 0 and 1:
+
+.. code-block:: python
+
+    ab_test = ABTest(confidence_level=0.99)
+
 A/A Testing
 ~~~~~~~~~~~
 

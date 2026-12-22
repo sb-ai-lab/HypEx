@@ -128,7 +128,7 @@ without extra wiring.
 
 | Class | Branch | Produces | Notes |
 |---|---|---|---|
-| `GroupDifference` | stats | `control mean`, `test mean`, `difference`, `difference %` | numeric only; `difference %` is `None` when the control mean is 0 |
+| `GroupDifference` | stats | `control mean`, `test mean`, `difference`, `difference %`, `ci lower`, `ci upper` | numeric only; `difference %` is `None` when the control mean is 0; `confidence_level` (default `0.95`) sets the CI level and is part of the executor ID when it is not the default |
 | `GroupSizes` | groups | group sizes and shares | |
 | `PSI` | groups | `PSI` | Population Stability Index over 10 buckets |
 | `GroupTTest` / `GroupKSTest` / `GroupUTest` | groups | `p-value`, `pass`, statistic | numeric; delegate to extensions |
