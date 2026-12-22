@@ -486,7 +486,7 @@ class AAScoreAnalyzer(Executor):
 
 
 class AADryTestAnalyzer(Executor):
-    def __init__(self, alpha: int = 0.05, key=""):
+    def __init__(self, alpha: float = 0.05, key=""):
         super().__init__(key)
         self.alpha = alpha
         self._fig: plt.Figure | None = None
@@ -545,7 +545,9 @@ class AADryTestAnalyzer(Executor):
         rows = {"p-value": [], "pass": [], "_idx": []}
         for col in dry_cols:
             tmp_dict = (
-                UniformCheck(self.alpha).calc(data[col]).to_dict()["data"]["data"]
+                UniformCheck(reliability=self.alpha)
+                .calc(data[col])
+                .to_dict()["data"]["data"]
             )
             feature, raw_test, group = _resolve_column_parts(col)
             test_name = normalize_test_name(raw_test)
