@@ -37,6 +37,8 @@ class ABTest(ExperimentShell):
 
             For more information refer to the statsmodels documentation:
             https://www.statsmodels.org/dev/generated/statsmodels.stats.multitest.multipletests.html
+        confidence_level (float, optional): Confidence level of the interval reported for the group
+            difference ("ci lower" and "ci upper"), strictly between 0 and 1. Defaults to 0.95.
 
     Examples
     --------
@@ -65,6 +67,7 @@ class ABTest(ExperimentShell):
         cupac_models: str | list[str] | None,
         enable_cupac: bool,
         float32: bool = False,
+        confidence_level: float = 0.95,
     ) -> Experiment:
         test_mapping: dict[str, Executor] = {
             "t-test": TTest(compare_by="groups", grouping_role=TreatmentRole()),
@@ -73,7 +76,9 @@ class ABTest(ExperimentShell):
             "chi2-test": Chi2Test(compare_by="groups", grouping_role=TreatmentRole()),
         }
         on_role_executors: list[Executor] = [
-            GroupDifference(grouping_role=TreatmentRole())
+            GroupDifference(
+                grouping_role=TreatmentRole(), confidence_level=confidence_level
+            )
         ]
         additional_tests = (
             [ABTestTypesEnum.t_test] if additional_tests is None else additional_tests
@@ -162,6 +167,7 @@ class ABTest(ExperimentShell):
         enable_cupac: bool = False,
         float32: bool = False,
         t_test_equal_var: bool | None = None,
+        confidence_level: float = 0.95,
     ):
         """
         Args:
@@ -171,6 +177,7 @@ class ABTest(ExperimentShell):
             cuped_features: dict[str, str] — Dictionary {target_feature: pre_target_feature} for CUPED. Only dict is allowed.
             cupac_models: str | list[str] — model name (e.g. 'linear', 'ridge', 'lasso', 'catboost') or list of model names to try. If None, all available models will be tried and the best will be selected by variance reduction.
             enable_cupac: bool — Enable CUPAC variance reduction. CUPAC configuration is extracted from dataset.features_mapping.
+            confidence_level: Confidence level of the interval reported for the group difference ("ci lower" and "ci upper"), strictly between 0 and 1. Defaults to 0.95.
         """
         if t_test_equal_var is not None:
             warnings.warn(
@@ -190,6 +197,7 @@ class ABTest(ExperimentShell):
                 cupac_models,
                 enable_cupac,
                 float32=float32,
+                confidence_level=confidence_level,
             ),
             output=ABOutput(
                 enable_cuped=cuped_features is not None,

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from scipy import stats
+from scipy.stats import norm
 
 from hypex import ABTest
 from hypex.dataset import (
@@ -345,3 +346,19 @@ def test_exact_att_reference_dataset() -> None:
     out = ABTest().execute(make_dataset(df, roles))
     diff = float(resume_row(out, "post_spends", 1)["difference"])
     assert diff == pytest.approx(63.5, abs=15.0)
+
+
+@pytest.mark.parametrize("level", [0.90, 0.95, 0.99])
+def test_confidence_level_sets_interval_width(level) -> None:
+    df = ab_frame(n=1000, effect=1.0, seed=6)
+    row = resume_row(_run(df, confidence_level=level), "y", 1)
+    control, test = df.y[df.treat == 0], df.y[df.treat == 1]
+    se = np.sqrt(control.var() / len(control) + test.var() / len(test))
+    width = float(row["ci upper"]) - float(row["ci lower"])
+    assert width == pytest.approx(2 * norm.ppf((1 + level) / 2) * se, rel=1e-6)
+
+
+@pytest.mark.parametrize("level", [0, 1, -0.2, 1.2])
+def test_invalid_confidence_level_is_rejected(level) -> None:
+    with pytest.raises(ValueError, match="confidence_level"):
+        ABTest(confidence_level=level)

@@ -179,6 +179,7 @@ test = ABTest(multitest_method="bonferroni")  # A/Bn test with Bonferroni correc
 test = ABTest(additional_tests=["t-test", "u-test", "chi2-test"])  # Choose the tests
 test = ABTest(cuped_features={"post_spends": "pre_spends"})  # CUPED variance reduction
 test = ABTest(enable_cupac=True, cupac_models=["linear", "ridge"])  # CUPAC variance reduction
+test = ABTest(confidence_level=0.99)  # Confidence level of the difference interval (default 0.95)
 
 result = test.execute(data)
 result.summary  # Summary of results
