@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hypex.dataset import FeatureRole, InfoRole, TargetRole
+from hypex.dataset import AdditionalFeatureRole, FeatureRole, InfoRole, TargetRole
 from hypex.transformers import (
     ConstFilter,
     CorrFilter,
@@ -14,7 +14,7 @@ from hypex.transformers import (
     NanFilter,
     OutliersFilter,
 )
-from hypex.utils import BackendsEnum
+from hypex.utils import BackendsEnum, ExperimentDataEnum
 
 from ._utils import make_ds, make_ed, to_pandas
 
@@ -318,12 +318,62 @@ def test_outliers_filter_multiple_columns_drops_union(outlier_frame) -> None:
     assert len(out) == 80
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason="Issue: OutliersFilter.execute assigns read-only ExperimentData.additional_fields",
-)
-def test_outliers_filter_execute_filters_additional_fields(outlier_frame) -> None:
-    ed = make_ed(outlier_frame, {c: FeatureRole() for c in outlier_frame})
+def test_outliers_filter_execute_without_additional_fields(
+    outlier_frame, backend, spark_session
+) -> None:
+    ed = make_ed(
+        outlier_frame,
+        {c: FeatureRole() for c in outlier_frame},
+        backend,
+        spark_session,
+    )
     out = OutliersFilter(target_roles=FeatureRole(), upper_percentile=0.9).execute(ed)
-    assert len(out.ds) < len(outlier_frame)
+
+    assert len(out.ds) == 80
+    assert out.additional_fields.is_empty()
+
+
+def test_outliers_filter_execute_preserves_additional_fields_and_indexes(
+    outlier_frame, backend, spark_session
+) -> None:
+    outlier_frame.index = np.arange(100) * 2 + 100
+    ed = make_ed(
+        outlier_frame,
+        {c: FeatureRole() for c in outlier_frame},
+        backend,
+        spark_session,
+    )
+    additional_values = np.arange(100) * 10
+    additional_frame = pd.DataFrame(
+        {"split": additional_values}, index=outlier_frame.index
+    )
+    additional = make_ds(
+        additional_frame,
+        {"split": AdditionalFeatureRole()},
+        backend,
+        spark_session,
+    )
+    if backend == BackendsEnum.spark:
+        ps = pytest.importorskip("pyspark.pandas")
+        ed.ds.backend_data.data = ps.from_pandas(outlier_frame)
+        additional.backend_data.data = ps.from_pandas(additional_frame)
+    ed.set_value(
+        ExperimentDataEnum.additional_fields,
+        "split",
+        additional,
+        role=AdditionalFeatureRole(),
+    )
+
+    out = OutliersFilter(target_roles=FeatureRole(), upper_percentile=0.9).execute(ed)
+
+    expected = outlier_frame.iloc[10:90].assign(split=additional_values[10:90])
+    pd.testing.assert_frame_equal(
+        to_pandas(out.ds).sort_index(), expected, check_dtype=False
+    )
+    assert list(out.additional_fields.columns) == ["split"]
+    pd.testing.assert_frame_equal(
+        to_pandas(out.additional_fields).sort_index(),
+        expected[["split"]],
+        check_dtype=False,
+    )
+    assert list(out.initial_ds.columns) == ["x", "y"]

@@ -297,5 +297,6 @@ class OutliersFilter(Transformer):
             upper_percentile=self.upper_percentile,
         )
         result = data.copy(data=t_ds)
-        result.additional_fields = result.additional_fields.filter(t_ds.index, axis=0)
+        # Row filtering preserves columns, so retain the original additional-fields boundary.
+        result._initial_cols = data._initial_cols.copy()
         return result
