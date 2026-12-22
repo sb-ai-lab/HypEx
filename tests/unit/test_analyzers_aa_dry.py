@@ -5,6 +5,7 @@ from __future__ import annotations
 import matplotlib
 import numpy as np
 import pandas as pd
+import pytest
 
 matplotlib.use("Agg")
 
@@ -71,6 +72,20 @@ def test_uniform_test_fails_for_skewed_pvalues() -> None:
     frame = _frame(AADryTestAnalyzer()._uniform_test(table, ["y"]))
     assert bool(frame.loc["y TTest test_1", "pass"]) is False
     assert float(frame.loc["y TTest test_1", "p-value"]) < 0.05
+
+
+@pytest.mark.parametrize(
+    ("alpha", "expected_pass"),
+    [(0.05, True), (0.2, False)],
+)
+def test_uniform_test_uses_alpha_as_reliability(alpha, expected_pass) -> None:
+    table = _table(**{"y GroupTTest p-value test_1": _uniform(seed=4)})
+    frame = _frame(AADryTestAnalyzer(alpha=alpha)._uniform_test(table, ["y"]))
+
+    assert float(frame.loc["y TTest test_1", "p-value"]) == pytest.approx(
+        0.10699204706126808
+    )
+    assert bool(frame.loc["y TTest test_1", "pass"]) is expected_pass
 
 
 def test_uniform_test_only_uses_ttest_pvalue_columns_of_targets() -> None:
