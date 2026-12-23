@@ -76,7 +76,7 @@ class GroupDifference(StatsComparator):
         return NUMBER_TYPES_LIST
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -199,7 +199,7 @@ class GroupSizes(StatsComparator):
         )
 
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         baseline_stats: dict[str, Any],
         compared_stats: dict[str, Any],
@@ -257,7 +257,7 @@ class PSI(Comparator):
         upper = max(data_max, test_max)
 
         edges = np.linspace(lower, upper, NUM_OF_BUCKETS + 1)
-        epsilon = np.finfo(float).eps
+        epsilon: float = float(np.finfo(float).eps)
         psi = 0.0
         for i, (left, right) in enumerate(zip(edges[:-1], edges[1:])):
             data_bin = data_column >= left

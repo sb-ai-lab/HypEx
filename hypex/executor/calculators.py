@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from scipy.stats import norm
@@ -128,11 +128,12 @@ class MinSampleSize(Calculator):
     ) -> list[float]:
         vars_: list[float] = []
         for _, ds in grouping_data:
-            vars_.append(float(ds[target_field].var()))
+            vars_.append(float(cast(float, ds[target_field].var())))
         return vars_
 
+    # This stateless algorithm does not require the calculator's dataset argument.
     @classmethod
-    def _inner_function(
+    def _inner_function(  # type: ignore[override]
         cls,
         *,
         num_samples: int,
@@ -172,7 +173,8 @@ class MinSampleSize(Calculator):
             num_samples=num_samples,
             quantile_level=power,
         )
-
+        assert isinstance(quantile_1, list)
+        assert isinstance(quantile_2, list)
         if multitest.equal_variance:
             var = variances[0] if isinstance(variances, list) else variances
             return int(2 * var * ((quantile_1[0] - quantile_2[0]) / mde) ** 2) + 1
@@ -216,7 +218,8 @@ class MinSampleSize(Calculator):
 
         return int(np.max(sizes))
 
-    def calc(self, data: Dataset) -> dict:
+    # Unlike stateless calculators, this result depends on instance configuration.
+    def calc(self, data: Dataset) -> dict:  # type: ignore[override]
         group_field, target_fields = self._get_fields(data=data)
 
         self.key = str(
@@ -268,5 +271,6 @@ class MinSampleSize(Calculator):
 
         return result
 
-    def execute(self, data: ExperimentData) -> dict:
-        return self.calc(data.ds)
+    # This calculator intentionally returns a plain result mapping.
+    def execute(self, data: ExperimentData) -> dict:  # type: ignore[override]
+        return self.calc(cast(Dataset, data.ds))

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 
 from ..comparators import (
     GroupChi2Test,
@@ -438,10 +438,13 @@ class ABAnalyzer(Executor):
         ):
             data = self.execute_multitest(
                 data,
-                (
-                    multitest_pvalues
-                    if self.multitest_method != ABNTestMethodsEnum.quantile
-                    else data.ds
+                cast(
+                    Dataset,
+                    (
+                        multitest_pvalues
+                        if self.multitest_method != ABNTestMethodsEnum.quantile
+                        else data.ds
+                    ),
                 ),
             )
 

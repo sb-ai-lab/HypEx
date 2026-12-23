@@ -72,12 +72,7 @@ SourceDataTypes = (
 
 MultiFieldKeyTypes = Union[str, Sequence[str]]
 
-FromDictTypes = Union[
-    Dict[str, List[Any]],
-    List[Dict[Any, Any]],
-    Dict[str, Dict[Any, List]],
-    Dict[str, "Dataset"],
-]
+FromDictTypes = Union[Dict[str, Any], List[Dict[Any, Any]]]
 RoleNameType = str
 DecoratedType = TypeVar("DecoratedType", bound=Union[Callable[..., Any], property])
 DocstringInheritDecorator = Callable[[DecoratedType], DecoratedType]
@@ -166,4 +161,6 @@ class SparkTypeMapper:
 
     @classmethod
     def to_python(cls, spark_type: DataType | str) -> type:
+        if isinstance(spark_type, str):
+            return object
         return cls._SPARK_TO_PY.get(type(spark_type), object)

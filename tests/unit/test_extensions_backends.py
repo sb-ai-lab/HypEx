@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hypex.dataset import Dataset, FeatureRole
+from hypex.dataset import Dataset, FeatureRole, SmallDataset, StatisticRole
 from hypex.extensions import (
     BiasExtension,
     DummyEncoderExtension,
@@ -58,6 +58,30 @@ def test_extension_calc_dispatches_to_pandas_with_args() -> None:
 
     ds = _ds(pd.DataFrame({"x": [1]}), BackendsEnum.pandas)
     assert _Ext().calc(ds, ["g"], stats=1) == (ds, (["g"],), {"stats": 1})
+
+
+@pytest.mark.parametrize("small", [True, False])
+@pytest.mark.parametrize(
+    ("result", "roles", "small_type"),
+    [
+        ({"value": [1]}, StatisticRole(), SmallDataset),
+        (
+            pd.DataFrame({"value": [1]}),
+            {"value": StatisticRole()},
+            SmallDataset,
+        ),
+        ([1], {"value": StatisticRole()}, Dataset),
+        (np.array([[1]]), {"value": StatisticRole()}, Dataset),
+        (1, StatisticRole(), Dataset),
+    ],
+    ids=["dict", "dataframe", "list", "ndarray", "scalar"],
+)
+def test_result_to_dataset_return_type_matches_input(
+    result, roles, small_type, small
+) -> None:
+    converted = Extension.result_to_dataset(result, roles, small=small)
+    expected_type = small_type if small else Dataset
+    assert type(converted) is expected_type
 
 
 @pytest.mark.spark

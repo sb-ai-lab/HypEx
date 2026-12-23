@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pandas as pd
 import pytest
 
@@ -49,6 +51,15 @@ def test_init_from_other_dataset(make_dataset) -> None:
 
     assert len(clone) == len(source)
     assert list(clone.columns) == list(source.columns)
+
+
+def test_init_inherits_roles_from_compatible_data() -> None:
+    class RoleFrame(pd.DataFrame):
+        roles: ClassVar = {"x": FeatureRole()}
+
+    ds = Dataset(roles=None, data=RoleFrame({"x": [1, 2]}))
+
+    assert isinstance(ds.roles["x"], FeatureRole)
 
 
 @pytest.mark.parametrize("bad_roles", [42, "roles", [1, 2]])
@@ -121,6 +132,20 @@ def test_create_empty(make_dataset) -> None:
     assert set(ds.roles.keys()) == {"a", "b"}
 
 
+def test_create_empty_preserves_pandas_index_metadata() -> None:
+    from hypex.dataset.backends import PandasDataset
+
+    index = pd.Index([10, 20], dtype="int64", name="row_id")
+    columns = pd.Index(["a", "b"], name="field")
+    backend = PandasDataset().create_empty(index=index, columns=columns)
+
+    pd.testing.assert_index_equal(backend.data.index, index)
+    pd.testing.assert_index_equal(backend.data.columns, columns)
+
+    ds = Dataset.create_empty(roles={"a": FeatureRole()}, index=index)
+    pd.testing.assert_index_equal(ds.index, index)
+
+
 def test_spark_dataset_requires_session() -> None:
     """Building a SparkDataset without a session raises TypeError."""
     pytest.importorskip("pyspark")
@@ -128,3 +153,22 @@ def test_spark_dataset_requires_session() -> None:
 
     with pytest.raises(ValueError):
         SparkDataset(data=pd.DataFrame({"x": [1]}), session=None)
+
+
+@pytest.mark.spark
+def test_spark_backend_from_series(spark_session) -> None:
+    from hypex._spark import ps
+    from hypex.dataset.backends import SparkDataset
+
+    series = ps.DataFrame({"x": [2, 1]})["x"]
+    result = SparkDataset(series, session=spark_session)
+    assert list(result.data.columns) == ["x"]
+    assert sorted(result.data.to_pandas()["x"].tolist()) == [1, 2]
+
+
+@pytest.mark.spark
+def test_spark_backend_from_records(spark_session) -> None:
+    from hypex.dataset.backends import SparkDataset
+
+    result = SparkDataset(session=spark_session).from_dict([{"x": 2}, {"x": 1}])
+    assert sorted(result.data.to_pandas()["x"].tolist()) == [1, 2]

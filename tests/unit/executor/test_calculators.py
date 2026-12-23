@@ -147,6 +147,18 @@ def test_calc_sets_key_to_single_target(two_groups) -> None:
     assert calc.key == "y"
 
 
+def test_calc_rejects_runtime_parameter_overrides(two_groups) -> None:
+    calc = MinSampleSize(
+        mde=1.0,
+        equal_variance=True,
+        variances=1.0,
+        quantile_1=2.0,
+        quantile_2=-1.0,
+    )
+    with pytest.raises(TypeError, match="unexpected keyword argument 'mde'"):
+        calc.calc(two_groups, mde=0.5)  # type: ignore[call-arg]
+
+
 def test_calc_overall_is_max_over_targets() -> None:
     rng = np.random.RandomState(1)
     df = pd.DataFrame(
