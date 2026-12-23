@@ -153,3 +153,22 @@ def test_spark_dataset_requires_session() -> None:
 
     with pytest.raises(ValueError):
         SparkDataset(data=pd.DataFrame({"x": [1]}), session=None)
+
+
+@pytest.mark.spark
+def test_spark_backend_from_series(spark_session) -> None:
+    from hypex._spark import ps
+    from hypex.dataset.backends import SparkDataset
+
+    series = ps.DataFrame({"x": [2, 1]})["x"]
+    result = SparkDataset(series, session=spark_session)
+    assert list(result.data.columns) == ["x"]
+    assert sorted(result.data.to_pandas()["x"].tolist()) == [1, 2]
+
+
+@pytest.mark.spark
+def test_spark_backend_from_records(spark_session) -> None:
+    from hypex.dataset.backends import SparkDataset
+
+    result = SparkDataset(session=spark_session).from_dict([{"x": 2}, {"x": 1}])
+    assert sorted(result.data.to_pandas()["x"].tolist()) == [1, 2]

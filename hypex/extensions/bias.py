@@ -503,10 +503,10 @@ class SparkBisaExtesion(BiasExtension):
             A tuple containing the neighbor indices Dataset and the matched data Dataset.
         """
         neighbors_cols, numeric_cols = cls._extract_info(data)
-        matched_data = cls._prepare_data(
+        matched_frame = cls._prepare_data(
             data=data, neighbors_cols=neighbors_cols, numeric_cols=numeric_cols
         )
-        matched_data = cls.result_to_dataset(matched_data, roles={}, small=False)
+        matched_data = cls.result_to_dataset(matched_frame, roles={}, small=False)
         matched_data = matched_data.set_index("initial_index")
         matched_data.index.name = None
 
@@ -526,6 +526,8 @@ class SparkBisaExtesion(BiasExtension):
         Returns:
             A numpy array of shape (2, n_features) with coefficients for both groups.
         """
+        if self.group_field is None:
+            raise ValueError("A grouping column is required for bias estimation")
         group_1, group_2, *_ = sorted(
             map(lambda row: row[0], data.select(self.group_field).distinct().collect())
         )
@@ -571,6 +573,8 @@ class SparkBisaExtesion(BiasExtension):
         Returns:
             A SparkDF containing 'index', 'bias', and 'matched_target' columns.
         """
+        if self.group_field is None:
+            raise ValueError("A grouping column is required for bias estimation")
         group_1, group_2, *_ = sorted(
             map(lambda row: row[0], data.select(self.group_field).distinct().collect())
         )

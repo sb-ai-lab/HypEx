@@ -584,6 +584,10 @@ class SparkMatchingMetricsExtension(MatchingMetricsExtension):
             A tuple of two dictionaries containing statistics for group 1
             (control) and group 2 (treatment).
         """
+        if self.new_target_field is None:
+            raise ValueError("A matched target column is required")
+        if self.PERSIST_POLITIC is None:
+            raise RuntimeError("Spark storage level is unavailable")
         new_data: SparkDF = data.raw_data.to_spark(index_col="index")
         scaled_counts = self._calc_scaled_counts(
             new_data,

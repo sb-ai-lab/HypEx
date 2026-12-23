@@ -161,4 +161,6 @@ class SparkTypeMapper:
 
     @classmethod
     def to_python(cls, spark_type: DataType | str) -> type:
+        if isinstance(spark_type, str):
+            return object
         return cls._SPARK_TO_PY.get(type(spark_type), object)

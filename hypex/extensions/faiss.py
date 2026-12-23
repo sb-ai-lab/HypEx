@@ -1612,14 +1612,16 @@ class SparkFaissExtension(FaissExtension):
             )
         )
 
+        if self.PREDICT_SCHEMA is None:
+            raise RuntimeError("Spark prediction schema is unavailable")
         result_df = session.createDataFrame(
             result_rdd, schema=self.PREDICT_SCHEMA
         ).select(
-            ["index"]
-            + [
+            "index",
+            *[
                 F.expr(f"index_list[{i}]").alias(f"{i + 1}")
                 for i in range(self.n_neighbors)
-            ]
+            ],
         )
 
         result = self.result_to_dataset(result=result_df, roles={}, small=False)

@@ -7,7 +7,17 @@ import uuid
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, ClassVar, Iterable, Literal, Sequence, Sized, cast
+from typing import (
+    Any,
+    Callable,
+    ClassVar,
+    Iterable,
+    Literal,
+    Sequence,
+    Sized,
+    cast,
+    overload,
+)
 
 if sys.version_info >= (3, 11):
     from typing import Self
@@ -38,6 +48,13 @@ from ...utils import (
     SparkTypeMapper,
 )
 from .abstract import DatasetBackendCalc, DatasetBackendNavigation
+
+
+def _require_frame(frame: ps.DataFrame | None) -> ps.DataFrame:
+    """PySpark also annotates non-inplace operations as returning None."""
+    if frame is None:
+        raise RuntimeError("Expected a DataFrame from a non-inplace Spark operation")
+    return frame
 
 
 class SparkNavigation(DatasetBackendNavigation):
@@ -223,9 +240,17 @@ class SparkNavigation(DatasetBackendNavigation):
                 f"{context}: {n} rows exceed limit {DatasetConfig.SPARK_PANDAS_CONVERSION_LIMIT}"
             )
 
+    @overload
+    def _wrap_result(self, result: ScalarType | None) -> ScalarType | None:
+        pass
+
+    @overload
+    def _wrap_result(self, result: ps.DataFrame | ps.Series) -> Self:
+        pass
+
     def _wrap_result(
-        self, result: ps.DataFrame | ps.Series | Any
-    ) -> Self | ps.Series | Any:
+        self, result: ps.DataFrame | ps.Series | ScalarType | None
+    ) -> Self | ScalarType | None:
         """Wrap operation results to maintain consistent interface.
 
         Converts raw pyspark.pandas results back into SparkNavigation instances
@@ -236,10 +261,10 @@ class SparkNavigation(DatasetBackendNavigation):
         (they are never lost on a transformation).
 
         Args:
-            result (ps.DataFrame | ps.Series | Any): Result from a DataFrame operation.
+            result (ps.DataFrame | ps.Series | ScalarType | None): Result from a DataFrame operation.
 
         Returns:
-            SparkNavigation | ps.Series | Any: Wrapped result preserving the
+            SparkNavigation | ScalarType | None: Wrapped result preserving the
                 appropriate type for further operations.
         """
         if isinstance(result, ps.DataFrame):
@@ -300,7 +325,12 @@ class SparkNavigation(DatasetBackendNavigation):
         elif suffix == ".orc":
             spark_df = session.read.orc(str(file_path))
         elif suffix == ".xlsx":
-            return ps.read_excel(str(file_path))
+            frame = ps.read_excel(str(file_path))
+            if not isinstance(frame, ps.DataFrame):
+                raise TypeError(
+                    "Expected a single DataFrame from the first Excel sheet"
+                )
+            return frame
         else:
             raise ValueError(
                 f"Unsupported file extension: '{suffix}'. "
@@ -314,6 +344,8 @@ class SparkNavigation(DatasetBackendNavigation):
         data: ps.DataFrame
         | pd.DataFrame
         | SparkDF
+        | ps.Series
+        | pd.Series
         | dict[str, Any]
         | str
         | None = None,
@@ -380,14 +412,16 @@ class SparkNavigation(DatasetBackendNavigation):
                     "pyspark.pandas.internal",
                 ]
 
-                for logger_name in logger_names:
-                    try:
-                        sc._jvm.org.apache.log4j.LogManager.getLogger(
-                            logger_name
-                        ).setLevel(sc._jvm.org.apache.log4j.Level.ERROR)
-                    except Exception:
-                        # best-effort: a logger that cannot be silenced is not an error
-                        pass
+                jvm = sc._jvm
+                if jvm is not None:
+                    for logger_name in logger_names:
+                        try:
+                            jvm.org.apache.log4j.LogManager.getLogger(
+                                logger_name
+                            ).setLevel(jvm.org.apache.log4j.Level.ERROR)
+                        except Exception:
+                            # best-effort: a logger that cannot be silenced is not an error
+                            pass
 
                 SparkNavigation._SPARK_WARN_SUPPRESED = True
             except Exception:
@@ -401,7 +435,9 @@ class SparkNavigation(DatasetBackendNavigation):
         elif isinstance(data, pd.DataFrame):
             spark_df = self.session.createDataFrame(data)
             self.data = ps.DataFrame(spark_df)
-        elif isinstance(data, (ps.Series, pd.Series)):
+        elif isinstance(data, ps.Series):
+            self.data = data.to_frame()
+        elif isinstance(data, pd.Series):
             temp_df = pd.DataFrame(data)
             spark_df = self.session.createDataFrame(temp_df.reset_index())
             self.data = ps.DataFrame(spark_df)
@@ -591,7 +627,9 @@ class SparkNavigation(DatasetBackendNavigation):
         else:
             return other
 
-    def _columnwise(self, other: Any, op: Callable[[Any, Any], Any]) -> ps.DataFrame:
+    def _columnwise(
+        self, other: Any, op: Callable[[Any, Any], Any]
+    ) -> ps.DataFrame | ps.Series:
         """Apply a binary operator per column (ps.DataFrame lacks & and |)."""
         other = self.__magic_determine_other(other)
         return ps.concat(
@@ -849,8 +887,8 @@ class SparkNavigation(DatasetBackendNavigation):
 
         if isinstance(result, (ps.DataFrame, ps.Series)):
             self._check_pandas_conversion(obj=result, context="get_values")
-            return self._wrap_result(result.to_pandas().values.tolist())
-        return self._wrap_result(result)
+            return result.to_pandas().values.tolist()
+        return result
 
     def iget_values(
         self, row: int | None = None, column: int | None = None
@@ -881,8 +919,8 @@ class SparkNavigation(DatasetBackendNavigation):
 
         if isinstance(result, (ps.DataFrame, ps.Series)):
             self._check_pandas_conversion(obj=result, context="iget_values")
-            return self._wrap_result(result.to_pandas().values.tolist())
-        return self._wrap_result(result)
+            return result.to_pandas().values.tolist()
+        return result
 
     def create_empty(
         self, index: Iterable[Any] | None = None, columns: Iterable[str] | None = None
@@ -1137,8 +1175,10 @@ class SparkNavigation(DatasetBackendNavigation):
             SparkNavigation: New instance with combined data.
         """
         new_data = ps.concat([self.data] + [d.data for d in other], axis=axis)
+        if not isinstance(new_data, ps.DataFrame):
+            raise TypeError("Expected a DataFrame when concatenating datasets")
         if reset_index:
-            new_data = new_data.reset_index(drop=True)
+            new_data = _require_frame(new_data.reset_index(drop=True))
         return self._wrap_result(new_data)
 
     def from_dict(
@@ -1156,7 +1196,7 @@ class SparkNavigation(DatasetBackendNavigation):
         if isinstance(data, dict):
             self.data = ps.DataFrame().from_records(data, columns=list(data.keys()))
         else:
-            self.data = ps.DataFrame().from_records(data)
+            self.data = ps.DataFrame(pd.DataFrame.from_records(data))
         if index is not None:
             self.data.index = index
         return self
@@ -1269,7 +1309,14 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
 
     def __init__(
         self,
-        data: ps.DataFrame | dict | str | ps.Series | None = None,
+        data: ps.DataFrame
+        | pd.DataFrame
+        | SparkDF
+        | dict
+        | str
+        | ps.Series
+        | pd.Series
+        | None = None,
         session: SparkSession | None = None,
         persist_key: str | None = None,
     ):
@@ -1589,31 +1636,31 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
 
         if isinstance(converted, ps.DataFrame):
             return self._wrap_result(converted)
-        return self._wrap_result(converted)
+        return converted
 
     def max(self) -> SparkDataset | ScalarType | None:
         """Compute maximum value(s)."""
-        return self._wrap_result(self.agg(["max"]))
+        return self.agg(["max"])
 
     def idxmax(self) -> SparkDataset | ScalarType | None:
         """Return index of maximum value(s)."""
-        return self._wrap_result(self.agg(["idxmax"]))
+        return self.agg(["idxmax"])
 
     def min(self) -> SparkDataset | ScalarType | None:
         """Compute minimum value(s)."""
-        return self._wrap_result(self.agg(["min"]))
+        return self.agg(["min"])
 
-    def count(self) -> SparkDataset | float:
+    def count(self) -> SparkDataset | ScalarType | None:
         """Count non-null values."""
-        return self._wrap_result(self.agg(["count"]))
+        return self.agg(["count"])
 
-    def sum(self) -> SparkDataset | float:
+    def sum(self) -> SparkDataset | ScalarType | None:
         """Compute sum of values."""
-        return self._wrap_result(self.agg(["sum"]))
+        return self.agg(["sum"])
 
-    def mean(self) -> SparkDataset | float:
+    def mean(self) -> SparkDataset | ScalarType | None:
         """Compute arithmetic mean."""
-        return self._wrap_result(self.agg("mean"))
+        return self.agg("mean")
 
     def mode(self, numeric_only: bool = False, dropna: bool = True) -> SparkDataset:
         """Compute mode (most frequent value) for each column.
@@ -1629,6 +1676,12 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
             self.data.mode(numeric_only=numeric_only, dropna=dropna)
         )
 
+    def _wrap_numeric_agg(self, result: ps.DataFrame | ps.Series) -> Self | float:
+        converted = self._convert_agg_result(result)
+        if isinstance(converted, ps.DataFrame):
+            return self._wrap_result(converted)
+        return float(converted)
+
     def _ddof_agg(self, operation: Literal["std", "var"], ddof: int) -> Self | float:
         if ddof not in (0, 1):
             raise ValueError("Spark std/var support only ddof=0 or ddof=1")
@@ -1641,7 +1694,7 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
         data = self.data[numeric_cols].replace(np.nan, None)
         expressions = [func(F.col(f"`{col}`")).alias(col) for col in numeric_cols]
         result = data.to_spark().agg(*expressions).pandas_api()
-        return self._wrap_result(self._convert_agg_result(result))
+        return self._wrap_numeric_agg(result)
 
     def std(self, skipna: bool = True, ddof: int = 1) -> Self | float:
         """Compute standard deviation with population or sample correction."""
@@ -1691,10 +1744,7 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
             return self._wrap_result(self.data.quantile(q=q))
         else:
             result = self.data.quantile(q=q)
-            converted = self._convert_agg_result(
-                result.to_frame() if isinstance(result, ps.Series) else result
-            )
-            return self._wrap_result(converted)
+            return self._wrap_numeric_agg(result)
 
     def coefficient_of_variation(self) -> Self | float | None:
         """Compute coefficient of variation (std/mean) for numeric columns.
@@ -1936,7 +1986,7 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
                 schema=schema + ", `index` int",
             )
         )
-        result_ps = ps.DataFrame(result_spark).set_index("index")
+        result_ps = _require_frame(ps.DataFrame(result_spark).set_index("index"))
         result_ps.index.name = None
         return self._wrap_result(result_ps)
 
@@ -1998,14 +2048,14 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
             ps.DataFrame: Sampled DataFrame with original index preserved.
         """
 
-        df_with_index = df.reset_index()
+        df_with_index = _require_frame(df.reset_index())
         index_cols = df_with_index.columns[: df.index.nlevels]
 
         df_with_index["_shuffle_key"] = F.abs(
             F.hash(*[F.col(col) for col in index_cols], F.lit(seed))
         )
 
-        shuffled = df_with_index.sort_values("_shuffle_key")
+        shuffled = _require_frame(df_with_index.sort_values("_shuffle_key"))
 
         total_rows = len(df)
         if n is not None:
@@ -2023,9 +2073,9 @@ class SparkDataset(SparkNavigation, DatasetBackendCalc):
 
         sampled = sampled.drop(columns=["_shuffle_key"])
         if df.index.nlevels == 1:
-            sampled = sampled.set_index(index_cols[0])
+            sampled = _require_frame(sampled.set_index(index_cols[0]))
         else:
-            sampled = sampled.set_index(index_cols)
+            sampled = _require_frame(sampled.set_index(index_cols))
 
         return sampled
 

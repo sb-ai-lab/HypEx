@@ -30,6 +30,8 @@ from numpy import ndarray
 from .._spark import (
     SPARK_DATAFRAME_TYPES,
     SPARK_SERIES_TYPES,
+    is_spark_dataframe,
+    ps,
     require_pyspark,
     spark,
 )
@@ -40,6 +42,7 @@ from ..utils import (
     ConcatBackendError,
     ConcatDataError,
     DataTypeError,
+    FromDictTypes,
     GenericManager,
     RoleColumnError,
     ScalarType,
@@ -250,14 +253,14 @@ class DatasetBase:
     @staticmethod
     def _select_backend_from_data(
         data: Any,
-        session: spark.SparkSession = None,
+        session: spark.SparkSession | None = None,
         persist_key: str | None = None,
     ) -> PandasDataset | SparkDataset:
         if isinstance(data, (PandasDataset, SparkDataset)):
             return data
         elif isinstance(data, pd.DataFrame):
             return PandasDataset(data)
-        elif isinstance(data, SPARK_DATAFRAME_TYPES):
+        elif is_spark_dataframe(data):
             return SparkDataset(data, session, persist_key=persist_key)
         raise TypeError(
             "data must be an instance of either"
@@ -323,7 +326,15 @@ class DatasetBase:
     def __init__(
         self,
         roles: dict[ABCRole, list[str] | str] | dict[str, ABCRole] | None = None,
-        data: spark.DataFrame | pd.DataFrame | str | Self | None = None,
+        data: spark.DataFrame
+        | ps.DataFrame
+        | pd.DataFrame
+        | PandasDataset
+        | SparkDataset
+        | FromDictTypes
+        | str
+        | DatasetBase
+        | None = None,
         backend: BackendsEnum | None = None,
         default_role: ABCRole | None = None,
         session: spark.SparkSession | None = None,
@@ -358,12 +369,14 @@ class DatasetBase:
                 self._backend_data = deepcopy(data._backend_data)
             elif isinstance(data, (PandasDataset, SparkDataset)):
                 self._backend_data = data
-            elif isinstance(data, (pd.DataFrame, *SPARK_DATAFRAME_TYPES)):
+            elif isinstance(data, pd.DataFrame) or is_spark_dataframe(data):
                 self._backend_data = self._select_backend_from_data(
                     data, session, persist_key=persist_key
                 )
             else:
                 if session is not None:
+                    if isinstance(data, list):
+                        raise TypeError(f"Unsupported data type: {type(data)}")
                     self._backend_data = SparkDataset(
                         data, session, persist_key=persist_key
                     )

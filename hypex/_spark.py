@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeGuard
 
 __all__ = [
     "PANDAS_ON_SPARK_DATAFRAME_TYPES",
@@ -38,86 +41,56 @@ __all__ = [
     "StructType",
     "TimestampType",
     "VectorAssembler",
+    "is_spark_dataframe",
     "ps",
     "require_pyspark",
     "spark",
 ]
 
 PYSPARK_AVAILABLE: bool
-SPARK_SQL_DATAFRAME_TYPES: tuple[type, ...]
-PANDAS_ON_SPARK_DATAFRAME_TYPES: tuple[type, ...]
-SPARK_SERIES_TYPES: tuple[type, ...]
-
-if TYPE_CHECKING:
-    ps: Any
-    spark: Any
-    F: Any
-    RDD: Any
-    Broadcast: Any
-    SparkConf: Any
-    SparkFiles: Any
-    StorageLevel: Any
-    StringIndexer: Any
-    VectorAssembler: Any
-    LinearRegression: Any
-    PandasNotImplementedError: Any
-    SparkDF: Any
-    SparkSession: Any
-    ArrayType: Any
-    BooleanType: Any
-    ByteType: Any
-    DataType: Any
-    DateType: Any
-    DecimalType: Any
-    DoubleType: Any
-    FloatType: Any
-    IntegerType: Any
-    LongType: Any
-    ShortType: Any
-    StringType: Any
-    StructField: Any
-    StructType: Any
-    TimestampType: Any
+SPARK_SQL_DATAFRAME_TYPES: tuple[type[SparkDF], ...]
+PANDAS_ON_SPARK_DATAFRAME_TYPES: tuple[type[ps.DataFrame], ...]
+SPARK_SERIES_TYPES: tuple[type[ps.Series], ...]
 
 PYSPARK_INSTALL_MESSAGE = (
     'Spark support requires PySpark. Install it with pip install "hypex[spark]".'
 )
 
-if not TYPE_CHECKING:
-    try:
-        import pyspark.pandas as ps
-        import pyspark.sql as spark
-        import pyspark.sql.functions as F
-        from pyspark import RDD, Broadcast, SparkConf, SparkFiles, StorageLevel
-        from pyspark.ml.feature import StringIndexer, VectorAssembler
-        from pyspark.ml.regression import LinearRegression
-        from pyspark.pandas.exceptions import PandasNotImplementedError
-        from pyspark.sql import DataFrame as SparkDF
-        from pyspark.sql import SparkSession
-        from pyspark.sql.types import (
-            ArrayType,
-            BooleanType,
-            ByteType,
-            DataType,
-            DateType,
-            DecimalType,
-            DoubleType,
-            FloatType,
-            IntegerType,
-            LongType,
-            ShortType,
-            StringType,
-            StructField,
-            StructType,
-            TimestampType,
-        )
-    except ModuleNotFoundError as exc:
-        if exc.name is None or not (
-            exc.name == "pyspark" or exc.name.startswith("pyspark.")
-        ):
-            raise
+try:
+    import pyspark.pandas as ps
+    import pyspark.sql as spark
+    import pyspark.sql.functions as F
+    from pyspark import RDD, Broadcast, SparkConf, SparkFiles, StorageLevel
+    from pyspark.ml.feature import StringIndexer, VectorAssembler
+    from pyspark.ml.regression import LinearRegression
+    from pyspark.pandas.exceptions import PandasNotImplementedError
+    from pyspark.sql import DataFrame as SparkDF
+    from pyspark.sql import SparkSession
+    from pyspark.sql.types import (
+        ArrayType,
+        BooleanType,
+        ByteType,
+        DataType,
+        DateType,
+        DecimalType,
+        DoubleType,
+        FloatType,
+        IntegerType,
+        LongType,
+        ShortType,
+        StringType,
+        StructField,
+        StructType,
+        TimestampType,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name is None or not (
+        exc.name == "pyspark" or exc.name.startswith("pyspark.")
+    ):
+        raise
 
-        PYSPARK_AVAILABLE = False
+    PYSPARK_AVAILABLE = False
+    if not TYPE_CHECKING:
         ps = None
         spark = None
         F = None
@@ -147,16 +120,22 @@ if not TYPE_CHECKING:
         StructField = None
         StructType = None
         TimestampType = None
-        SPARK_SQL_DATAFRAME_TYPES = ()
-        PANDAS_ON_SPARK_DATAFRAME_TYPES = ()
-        SPARK_SERIES_TYPES = ()
-    else:
-        PYSPARK_AVAILABLE = True
-        SPARK_SQL_DATAFRAME_TYPES = (SparkDF,)
-        PANDAS_ON_SPARK_DATAFRAME_TYPES = (ps.DataFrame,)
-        SPARK_SERIES_TYPES = (ps.Series,)
+    SPARK_SQL_DATAFRAME_TYPES = ()
+    PANDAS_ON_SPARK_DATAFRAME_TYPES = ()
+    SPARK_SERIES_TYPES = ()
+else:
+    PYSPARK_AVAILABLE = True
+    SPARK_SQL_DATAFRAME_TYPES = (SparkDF,)
+    PANDAS_ON_SPARK_DATAFRAME_TYPES = (ps.DataFrame,)
+    SPARK_SERIES_TYPES = (ps.Series,)
 
-SPARK_DATAFRAME_TYPES = SPARK_SQL_DATAFRAME_TYPES + PANDAS_ON_SPARK_DATAFRAME_TYPES
+SPARK_DATAFRAME_TYPES: tuple[type[SparkDF | ps.DataFrame], ...] = (
+    SPARK_SQL_DATAFRAME_TYPES + PANDAS_ON_SPARK_DATAFRAME_TYPES
+)
+
+
+def is_spark_dataframe(value: object) -> TypeGuard[SparkDF | ps.DataFrame]:
+    return isinstance(value, SPARK_DATAFRAME_TYPES)
 
 
 def require_pyspark() -> None:

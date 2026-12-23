@@ -85,7 +85,7 @@ class SparkDummyEncoderExtension(DummyEncoderExtension):
     def calc(data: Dataset, target_cols: str | list[str] | None = None, **kwargs):
         target_cols = Adapter.to_list(target_cols)
         dummies_df = ps.get_dummies(
-            data=data[target_cols].raw_data, drop_first=True, dtype=int
+            data=data[target_cols].raw_data, drop_first=True, dtype="int64"
         )
 
         roles = DummyEncoderExtension._build_roles(

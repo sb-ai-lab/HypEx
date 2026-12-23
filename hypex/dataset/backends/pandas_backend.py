@@ -123,7 +123,7 @@ class PandasNavigation(DatasetBackendNavigation):
 
             # pd.DataFrame → spark.DataFrame → ps.DataFrame
             spark_df = session.createDataFrame(pdf)
-            ps_df = ps.DataFrame(spark_df)
+            ps_df: ps.DataFrame = ps.DataFrame(spark_df)
 
             # Restore the index on the Spark side.
             from .spark_backend import SparkDataset  # lazy to avoid circular import
@@ -152,7 +152,7 @@ class PandasNavigation(DatasetBackendNavigation):
             `pd.DataFrame`: compressed dataframe.
         """
         columns_dict = dict(data.dtypes)
-        labels = {}
+        labels: dict[str, dict[int, str]] = {}
         result = data
 
         if data_compression in ["downcasting", "auto"]:
@@ -179,7 +179,7 @@ class PandasNavigation(DatasetBackendNavigation):
     @staticmethod
     def _encoding(
         data: spark.DataFrame, categorical_columns: list[str]
-    ) -> spark.DataFrame:
+    ) -> tuple[spark.DataFrame, dict[str, dict[int, str]]]:
         """Encoding categorical features.
 
         Args:
@@ -187,7 +187,7 @@ class PandasNavigation(DatasetBackendNavigation):
             categorical_columns: `List[str]` list of columns for encoding.
 
         Returns:
-            `spark.DataFrame`: dataframe with encoded categorical columns.
+            `spark.DataFrame`: dataframe with encoded categorical columns and their label maps.
         """
         filled_data = data.na.fill("UNKNOWN")
         indexer = StringIndexer(
@@ -260,7 +260,13 @@ class PandasNavigation(DatasetBackendNavigation):
 
     def __init__(
         self,
-        data: pd.DataFrame | dict | str | pd.Series | None = None,
+        data: pd.DataFrame
+        | spark.DataFrame
+        | ps.DataFrame
+        | FromDictTypes
+        | str
+        | pd.Series
+        | None = None,
         data_compression: (
             Literal["downcasting", "encoding", "auto", "disable"] | None
         ) = "auto",
@@ -289,7 +295,7 @@ class PandasNavigation(DatasetBackendNavigation):
                 data, data_compression, non_compresion_cols
             )
         elif isinstance(data, PANDAS_ON_SPARK_DATAFRAME_TYPES):
-            self.data = cast("ps.DataFrame", data).to_pandas()
+            self.data = data.to_pandas()
         elif isinstance(data, dict):
             wrapped = {
                 k: v if isinstance(v, (list, np.ndarray, tuple)) else [v]
@@ -1169,7 +1175,13 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
 
     def __init__(
         self,
-        data: pd.DataFrame | dict | str | pd.Series | None = None,
+        data: pd.DataFrame
+        | spark.DataFrame
+        | ps.DataFrame
+        | FromDictTypes
+        | str
+        | pd.Series
+        | None = None,
         data_compression: (
             Literal["downcasting", "encoding", "auto", "disable"] | None
         ) = None,
