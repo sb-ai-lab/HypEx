@@ -7,7 +7,17 @@ from collections.abc import Iterable as IterableABC
 from collections.abc import Sequence as SequenceABC
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Callable, Hashable, Iterable, Iterator, Literal, Protocol, cast
+from typing import (
+    Any,
+    Callable,
+    Hashable,
+    Iterable,
+    Iterator,
+    Literal,
+    Protocol,
+    TypeVar,
+    cast,
+)
 
 import pandas as pd
 
@@ -45,51 +55,53 @@ from .roles import (
     default_roles,
 )
 
+_DatasetT_co = TypeVar("_DatasetT_co", bound="DatasetBase", covariant=True)
 
-class GroupedDatasetProtocol(Protocol):
-    def agg(self, func: str | dict[str, str] | list[str]) -> Any:
+
+class GroupedDatasetProtocol(Protocol[_DatasetT_co]):
+    def agg(self, func: str | dict[str, str] | list[str]) -> _DatasetT_co:
         pass
 
-    def apply(self, func: Callable[..., Any]) -> Any:
+    def apply(self, func: Callable[..., Any]) -> _DatasetT_co:
         pass
 
-    def count(self) -> Any:
+    def count(self) -> _DatasetT_co:
         pass
 
-    def sum(self, *cols: str) -> Any:
+    def sum(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def mean(self, *cols: str) -> Any:
+    def mean(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def min(self, *cols: str) -> Any:
+    def min(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def max(self, *cols: str) -> Any:
+    def max(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def first(self, *cols: str) -> Any:
+    def first(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def last(self, *cols: str) -> Any:
+    def last(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def std(self, *cols: str) -> Any:
+    def std(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def var(self, *cols: str) -> Any:
+    def var(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def median(self, *cols: str) -> Any:
+    def median(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def prod(self, *cols: str) -> Any:
+    def prod(self, *cols: str) -> _DatasetT_co:
         pass
 
-    def value_counts(self, *cols: str, _add_suffix: bool = False) -> Any:
+    def value_counts(self, *cols: str, _add_suffix: bool = False) -> _DatasetT_co:
         pass
 
-    def size(self) -> Any:
+    def size(self) -> _DatasetT_co:
         pass
 
     def __iter__(self) -> Iterator[Any]:
@@ -1191,7 +1203,9 @@ class DatasetBase:
             data=self._backend_data.isin(values),
         )
 
-    def groupby(self, by: str | Iterable[str], **kwargs) -> GroupedDatasetProtocol:
+    def groupby(
+        self, by: str | Iterable[str], **kwargs
+    ) -> GroupedDatasetProtocol[Self]:
         by_list: list[str]
         if isinstance(by, str):
             by_list = [by]

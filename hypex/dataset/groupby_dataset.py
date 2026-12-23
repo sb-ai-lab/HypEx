@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Generic, TypeVar
 
 import pandas as pd
 
@@ -12,7 +12,10 @@ if TYPE_CHECKING:
     from .abstract import DatasetBase
 
 
-class GroupedDataset:
+_DatasetT = TypeVar("_DatasetT", bound="DatasetBase")
+
+
+class GroupedDataset(Generic[_DatasetT]):
     """
     Represents a dataset that has been grouped by specific columns.
 
@@ -42,7 +45,7 @@ class GroupedDataset:
     def __init__(
         self,
         backend_groupby: Any,
-        dataset_class: type[DatasetBase],
+        dataset_class: type[_DatasetT],
         roles: dict[str, ABCRole],
         tmp_roles: dict[str, ABCRole],
         group_cols: list[str] | None = None,
@@ -112,7 +115,7 @@ class GroupedDataset:
             return self._groupby.agg(func)
         raise TypeError(f"Unsupported groupby object type: {type(self._groupby)}")
 
-    def agg(self, func: str | dict[str, str] | list[str]) -> DatasetBase:
+    def agg(self, func: str | dict[str, str] | list[str]) -> _DatasetT:
         """
         Aggregate groups using the specified function(s).
 
@@ -167,7 +170,7 @@ class GroupedDataset:
             roles=new_roles, data=result_data, persist_key=self._persist_key
         )
 
-    def apply(self, func: Callable[..., Any]) -> DatasetBase:
+    def apply(self, func: Callable[..., Any]) -> _DatasetT:
         """
         Apply a custom function to each group and combine the results.
 
@@ -202,7 +205,7 @@ class GroupedDataset:
             roles=new_roles, data=result_data, persist_key=self._persist_key
         )
 
-    def count(self) -> DatasetBase:
+    def count(self) -> _DatasetT:
         """
         Compute the count of non-NA cells for each group.
 
@@ -211,7 +214,7 @@ class GroupedDataset:
         """
         return self.agg("count")
 
-    def sum(self, *cols: str) -> DatasetBase:
+    def sum(self, *cols: str) -> _DatasetT:
         """
         Compute the sum of values for each group.
 
@@ -226,7 +229,7 @@ class GroupedDataset:
             return self.agg({col: "sum" for col in cols})
         return self.agg("sum")
 
-    def mean(self, *cols: str) -> DatasetBase:
+    def mean(self, *cols: str) -> _DatasetT:
         """
         Compute the mean of values for each group.
 
@@ -240,7 +243,7 @@ class GroupedDataset:
             return self.agg({col: "mean" for col in cols})
         return self.agg("mean")
 
-    def min(self, *cols: str) -> DatasetBase:
+    def min(self, *cols: str) -> _DatasetT:
         """
         Compute the minimum value for each group.
 
@@ -254,7 +257,7 @@ class GroupedDataset:
             return self.agg({col: "min" for col in cols})
         return self.agg("min")
 
-    def max(self, *cols: str) -> DatasetBase:
+    def max(self, *cols: str) -> _DatasetT:
         """
         Compute the maximum value for each group.
 
@@ -268,7 +271,7 @@ class GroupedDataset:
             return self.agg({col: "max" for col in cols})
         return self.agg("max")
 
-    def first(self, *cols: str) -> DatasetBase:
+    def first(self, *cols: str) -> _DatasetT:
         """
         Get the first value in each group.
 
@@ -282,7 +285,7 @@ class GroupedDataset:
             return self.agg({col: "first" for col in cols})
         return self.agg("first")
 
-    def last(self, *cols: str) -> DatasetBase:
+    def last(self, *cols: str) -> _DatasetT:
         """
         Get the last value in each group.
 
@@ -296,7 +299,7 @@ class GroupedDataset:
             return self.agg({col: "last" for col in cols})
         return self.agg("last")
 
-    def std(self, *cols: str) -> DatasetBase:
+    def std(self, *cols: str) -> _DatasetT:
         """
         Compute the standard deviation for each group.
 
@@ -310,7 +313,7 @@ class GroupedDataset:
             return self.agg({col: "std" for col in cols})
         return self.agg("std")
 
-    def var(self, *cols: str) -> DatasetBase:
+    def var(self, *cols: str) -> _DatasetT:
         """
         Compute the variance for each group.
 
@@ -324,7 +327,7 @@ class GroupedDataset:
             return self.agg({col: "var" for col in cols})
         return self.agg("var")
 
-    def median(self, *cols: str) -> DatasetBase:
+    def median(self, *cols: str) -> _DatasetT:
         """
         Compute the median value for each group.
 
@@ -338,7 +341,7 @@ class GroupedDataset:
             return self.agg({col: "median" for col in cols})
         return self.agg("median")
 
-    def prod(self, *cols: str) -> DatasetBase:
+    def prod(self, *cols: str) -> _DatasetT:
         """
         Compute the product of values for each group.
 
@@ -352,7 +355,7 @@ class GroupedDataset:
             return self.agg({col: "prod" for col in cols})
         return self.agg("prod")
 
-    def value_counts(self, *cols: str, _add_suffix: bool = False) -> DatasetBase:
+    def value_counts(self, *cols: str, _add_suffix: bool = False) -> _DatasetT:
         feature_cols = (
             list(cols) if cols else [c for c in self.roles if c not in self._group_cols]
         )
@@ -368,7 +371,7 @@ class GroupedDataset:
             roles=new_roles, data=raw, persist_key=self._persist_key
         )
 
-    def size(self) -> DatasetBase:
+    def size(self) -> _DatasetT:
         """
         Compute the size of each group.
 
