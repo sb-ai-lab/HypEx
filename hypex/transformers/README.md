@@ -24,9 +24,10 @@ before the comparators (CUPED variance reduction).
 
 | File | Contents |
 |---|---|
-| `abstract.py` | `Transformer` — the base class (12 lines; read it first). |
+| `abstract.py` | `Transformer` and `MLtransformer` base classes. |
 | `filters.py` | `CVFilter`, `ConstFilter`, `NanFilter`, `CorrFilter`, `OutliersFilter`. |
-| `na_filler.py` | `NaFiller`. |
+| `na_filler.py` | `NaFiller` and `MLNaFilter`. |
+| `scaler.py` | `MLScaler`. |
 | `na_dropper.py` | `NaDropper` — **NEW**. |
 | `category_agg.py` | `CategoryAggregator`. |
 | `cuped.py` | `CUPEDTransformer`. |
@@ -56,6 +57,18 @@ class Transformer(Calculator):
 
 Subclasses that need role resolution override `execute` to search columns first
 and pass them into `calc` — that is what every concrete class here does.
+
+### `MLtransformer(MLExecutor)`
+
+Implement `fit(data)` to learn the transformation parameters, apply the learned
+transformation to the input, and return the transformed `ExperimentData`. This
+passes prepared data to the next stage when `MLExperiment` runs in `fit` mode.
+
+For example, `MLScaler.fit()` learns the scaling parameters and scales the
+training columns before `LinearModelExecutor.fit()` trains the regression.
+`MLNaFilter.fit()` similarly learns column statistics and fills missing training
+values. The base `fit_predict()` calls `fit()` once. For inference, `predict()`
+applies the stored parameters to new data.
 
 ### Filters (`filters.py`)
 
