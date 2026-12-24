@@ -86,7 +86,51 @@ class MLScaler(MLtransformer):
                 self._model[key][index] = stats["data"][key][idx]
 
     def fit(self, data: ExperimentData) -> ExperimentData:
-        """Learn scaling parameters and scale the training columns in place."""
+        """Learn scaling parameters and scale the training columns in place.
+
+        Select numeric columns by ``target_roles``. Learn their mean and
+        standard deviation for ``'standart'`` scaling, or their minimum and
+        maximum for ``'min-max'`` scaling. Apply the learned transformation to
+        the input data and mark the scaler as fitted. Use ``predict`` to apply
+        the same parameters to new data.
+
+        Call ``fit(data)`` directly or use ``execute(data, mode=MLModeEnum.FIT)``
+        to invoke it through the executor API. The default ``execute(data)``
+        uses ``MLModeEnum.FIT_PREDICT`` and also scales the training data once.
+
+        Args:
+            data: Experiment data containing the training columns to scale.
+
+        Returns:
+            The same ``ExperimentData`` instance with the selected columns scaled.
+
+        Raises:
+            ValueError: If the configured scaling strategy is unsupported.
+
+        Examples:
+            Fit the scaler directly to standardize a feature column.
+
+            >>> from hypex.dataset import DatasetAdapter, ExperimentData, FeatureRole
+            >>> from hypex.transformers import MLScaler
+            >>> from hypex.utils import MLModeEnum
+            >>> dataset = DatasetAdapter.to_dataset(
+            ...     {"x": [1.0, 2.0, 3.0]}, roles=FeatureRole(float), small=False
+            ... )
+            >>> training = ExperimentData(dataset)
+            >>> scaler = MLScaler()
+            >>> scaled = scaler.fit(training.copy())
+            >>> round(float(scaled.ds["x"].mean()), 6)
+            0.0
+            >>> scaler.fitted
+            True
+
+            Use the executor API to fit and apply min-max scaling.
+
+            >>> scaler = MLScaler(strategy="min-max")
+            >>> scaled = scaler.execute(training.copy(), mode=MLModeEnum.FIT)
+            >>> round(float(scaled.ds["x"].max()), 6)
+            1.0
+        """
         columns = data.field_search(
             roles=self.target_roles,
             search_types=[int, float],
