@@ -1,13 +1,16 @@
-"""Tests for NaFiller and NaDropper."""
+"""Tests for NaFiller, MLNaFilter and NaDropper."""
 
 from __future__ import annotations
+
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from hypex.dataset import FeatureRole, TargetRole
-from hypex.transformers import NaDropper, NaFiller
+from hypex.dataset import Dataset, ExperimentData, FeatureRole, TargetRole
+from hypex.experiments import MLExperiment
+from hypex.transformers import MLNaFilter, NaDropper, NaFiller
 
 from ._utils import make_ds, make_ed, to_pandas
 
@@ -126,3 +129,33 @@ def test_filler_execute_defaults_to_feature_role(frame) -> None:
 
 def test_filler_default_target_roles_is_feature_role() -> None:
     assert isinstance(NaFiller(values=1).target_roles, FeatureRole)
+
+
+@pytest.mark.parametrize("mode", ["fit", "fit_predict"])
+@pytest.mark.parametrize(
+    "strategy,expected", [("mean", 4.0), ("median", 3.0), ("mode", 1.0), ("zero", 0.0)]
+)
+def test_ml_na_filter_fills_training_data_once(make_dataset, mode, strategy, expected):
+    frame = pd.DataFrame(
+        {
+            "a": [1.0, 1.0, np.nan, 3.0, 5.0, 10.0],
+            "b": [2.0, np.nan, 4.0, 5.0, 6.0, 7.0],
+        }
+    )
+    training = make_dataset(frame, {"a": FeatureRole(), "b": TargetRole()})
+    filler = MLNaFilter(strategy=strategy)
+    experiment = MLExperiment([filler], mode=mode, save_models=False)
+
+    with patch.object(
+        Dataset, "fillna", autospec=True, side_effect=Dataset.fillna
+    ) as fillna:
+        fitted = experiment.execute(ExperimentData(training))
+
+    output = to_pandas(fitted.ds).sort_index()
+    assert output["a"].tolist() == [1.0, 1.0, expected, 3.0, 5.0, 10.0]
+    assert output["b"].isna().sum() == 1
+    fillna.assert_called_once()
+
+    scoring = make_dataset(pd.DataFrame({"a": [np.nan, 99.0]}), {"a": FeatureRole()})
+    predicted = filler.predict(ExperimentData(scoring))
+    assert to_pandas(predicted.ds).sort_index()["a"].tolist() == [expected, 99.0]
