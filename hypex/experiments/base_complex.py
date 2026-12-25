@@ -9,7 +9,7 @@ from tqdm import tqdm
 from ..dataset import ABCRole, Dataset, ExperimentData, GroupingRole, SmallDataset
 from ..executor import Executor, IfExecutor
 from ..reporters import DatasetReporter, Reporter
-from ..utils import timeit
+from ..utils import Adapter, timeit
 from ..utils.enums import ExperimentDataEnum
 from .base import Experiment
 
@@ -66,6 +66,7 @@ class ExperimentWithReporter(Experiment):
 class CycledExperiment(ExperimentWithReporter):
     def __init__(
         self,
+        pre_executors: list[Executor],
         executors: list[Executor],
         reporter: DatasetReporter,
         n_iterations: int,
@@ -73,6 +74,7 @@ class CycledExperiment(ExperimentWithReporter):
         key: str = "",
     ):
         super().__init__(executors, reporter, transformer, key)
+        self.pre_executors: list[Executor] = Adapter.to_list(pre_executors)
         self.n_iterations: int = n_iterations
 
     def generate_params_hash(self) -> str:
@@ -83,6 +85,8 @@ class CycledExperiment(ExperimentWithReporter):
         # Hoist invariant computation above the loop to avoid
         # redundant checkpoints and column drops per iteration.
         clean_ds = data._clean_ds_for_iteration()
+        for executor in self.pre_executors:
+            clean_ds = executor.execute(clean_ds)
 
         result: list[Dataset] = []
         for i in tqdm(range(self.n_iterations)):
