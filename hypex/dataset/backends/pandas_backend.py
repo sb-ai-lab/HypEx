@@ -8,6 +8,7 @@ except ImportError:
 import copy
 import functools
 import warnings
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable, Iterable, Literal, Sequence, Sized
 
@@ -31,6 +32,13 @@ from ...utils import BackendsEnum, FromDictTypes, MergeOnError, ScalarType
 from ...utils.adapter import Adapter
 from ...utils.constants import UTILITY_INDEX_COL_NAME
 from .abstract import DatasetBackendCalc, DatasetBackendNavigation
+
+_PANDAS_MAJOR = int(pd.__version__.split(".", 1)[0])
+try:
+    pd.get_option("future.no_silent_downcasting")
+    _HAS_NO_SILENT_DOWNCASTING = True
+except KeyError:
+    _HAS_NO_SILENT_DOWNCASTING = False
 
 
 class PandasNavigation(DatasetBackendNavigation):
@@ -1571,15 +1579,34 @@ class PandasDataset(PandasNavigation, DatasetBackendCalc):
         Raises:
             ValueError: If method is not 'bfill' or 'ffill'.
         """
-        if method is not None:
-            if method == "bfill":
-                return self._wrap_result(self.data.bfill(**kwargs))
-            elif method == "ffill":
-                return self._wrap_result(self.data.ffill(**kwargs))
-            else:
-                raise ValueError(f"Wrong fill method: {method}")
+        if method is not None and method not in ("bfill", "ffill"):
+            raise ValueError(f"Wrong fill method: {method}")
 
-        return self._wrap_result(self.data.fillna(value=values, **kwargs))
+        # Pandas 2.2+ emits a FutureWarning during .fillna/.ffill/.bfill on
+        # object dtypes even when .infer_objects() is called afterward, unless
+        # `future.no_silent_downcasting` is enabled. Pandas 1.x and 3.x do not
+        # define this option.
+        ctx = (
+            pd.option_context("future.no_silent_downcasting", True)
+            if _HAS_NO_SILENT_DOWNCASTING
+            else nullcontext()
+        )
+        with ctx:
+            if method == "bfill":
+                result = self.data.bfill(**kwargs)
+            elif method == "ffill":
+                result = self.data.ffill(**kwargs)
+            else:
+                result = self.data.fillna(value=values, **kwargs)
+
+        if result is not None:
+            # `copy` was added in pandas 2.0 and deprecated in pandas 3.0+.
+            if _PANDAS_MAJOR == 2:
+                result = result.infer_objects(copy=False)
+            else:
+                result = result.infer_objects()
+
+        return self._wrap_result(result)
 
     def na_counts(self) -> pd.DataFrame | int:
         """Count missing values per column.
