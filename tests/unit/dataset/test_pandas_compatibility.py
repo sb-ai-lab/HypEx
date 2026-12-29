@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import pandas as pd
 import pytest
 
@@ -72,3 +74,60 @@ def test_groupby_apply_receives_grouping_columns():
     frame = result.raw_data.sort_index()
     assert frame["group_seen"].tolist() == ["a", "b"]
     assert frame["total"].tolist() == [3, 3]
+
+
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        (None, [1, 0, 3]),
+        ("ffill", [1, 1, 3]),
+        ("bfill", [1, 3, 3]),
+    ],
+)
+def test_fillna_object_column_no_future_warning(method, expected):
+    frame = pd.DataFrame({"value": pd.Series([1, None, 3], dtype=object)})
+    source = Dataset(data=frame, roles={"value": FeatureRole()})
+    fill_kwargs = {"values": 0} if method is None else {"method": method}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        backend_result = source.backend_data.fillna(**fill_kwargs)
+        dataset_result = source.fillna(**fill_kwargs)
+
+    assert backend_result.data["value"].tolist() == expected
+    assert pd.api.types.is_numeric_dtype(backend_result.data["value"])
+    assert not dataset_result.raw_data["value"].isna().any()
+
+
+def test_fillna_object_edge_cases_no_future_warning():
+    frame = pd.DataFrame(
+        {
+            "text": pd.Series(["a", None, "c"], dtype=object),
+            "mixed": pd.Series([1, None, "a"], dtype=object),
+            "nums": pd.Series([1, None, 3], dtype=object),
+        }
+    )
+    source = Dataset(
+        data=frame,
+        roles={c: FeatureRole() for c in frame.columns},
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        filled = source.backend_data.fillna(values={"text": "b", "mixed": 0, "nums": 0})
+        inplace_result = source.backend_data.fillna(
+            values={"text": "b", "mixed": 0, "nums": 0}, inplace=True
+        )
+
+    assert filled.data["text"].tolist() == ["a", "b", "c"]
+    assert filled.data["mixed"].tolist() == [1, 0, "a"]
+    assert filled.data["nums"].tolist() == [1, 0, 3]
+    assert pd.api.types.is_numeric_dtype(filled.data["nums"])
+    assert inplace_result is None
+    assert not source.backend_data.data.isna().any().any()
+
+
+def test_fillna_invalid_method_raises():
+    source = _dataset()
+    with pytest.raises(ValueError, match="Wrong fill method"):
+        source.fillna(method="invalid")
